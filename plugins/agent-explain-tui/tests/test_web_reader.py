@@ -30,6 +30,23 @@ def message(text, phase="commentary"):
 
 
 class WebReaderTests(unittest.TestCase):
+    def test_mindmap_expands_one_level_and_keeps_all_pages(self):
+        folder = self.root / "scripts"
+        folder.mkdir()
+        for i in range(19):
+            (folder / f"task_{i:02}.py").write_text("VALUE = 1\n", encoding="utf-8")
+        self.wait(lambda: self.reader.source.snapshot().complete and any(f.path == "scripts/task_18.py" for f in self.reader.source.snapshot().files))
+        first = self.api("/api/tree?mode=files&directory=scripts&limit=8")
+        second = self.api("/api/tree?mode=files&directory=scripts&limit=8&offset=8")
+        third = self.api("/api/tree?mode=files&directory=scripts&limit=8&offset=16")
+        self.assertEqual(first["total"], 19)
+        self.assertTrue(first["has_more"])
+        paths = [n["path"] for data in (first, second, third) for n in data["nodes"]]
+        self.assertEqual(len(set(paths)), 19)
+        self.assertTrue(all(path.startswith("scripts/") for path in paths))
+        root = self.api("/api/tree?mode=structure")
+        self.assertEqual(root["nodes"][0]["path"], "scripts")
+        self.assertTrue(root["nodes"][0]["expandable"])
     def test_concurrent_cli_launches_reuse_one_local_project_server(self):
         script = Path(__file__).parents[1] / "web_app.py"
         root = self.base / "another project"

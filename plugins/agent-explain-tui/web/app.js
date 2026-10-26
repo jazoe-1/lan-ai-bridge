@@ -6,12 +6,14 @@ if (token) sessionStorage.setItem('agent-explain-token', token);
 const initialView = route.get('view') || 'overview';
 const ui = {page: initialView, state: null, session: null, sessionOffset: 0, sessionQuery: '', before: null, paused: false,
   directory: '', archDirectory: '', file: null, query: '', scope: 'source', offset: 0, duplicateOffset: 0, duplicateQuery: '',
-  question: '', focusMessage: null, contextLabel: '', codeStart: 1, symbolOffset: 0, edgeLimit: 20, expanded: new Set(), knowledge: localStorage.getItem('agent-explain-knowledge') !== 'off'};
+  question: '', focusMessage: null, contextLabel: '', codeStart: 1, symbolOffset: 0, folderMore: false, expanded: new Set(), knowledge: localStorage.getItem('agent-explain-knowledge') !== 'off',
+  graph: {mode: 'structure', scope: 'source', query: '', expanded: new Set(), offsets: new Map(), cache: new Map(), version: -1, pan: {x: 0, y: 0, k: 1}, fit: true, selected: null, dependencies: false}};
 let rendering = 0, polling = false, searchTimer;
+let disposeMap = () => {};
 const pages = {
   overview: ['让项目重新变得清楚', '工作概览', '先看 AI 正在做什么，再按需了解背后的设计。'],
   conversations: ['跟上进展，不必跟着读命令', '项目对话', '已有历史和正在写入的会话放在一起，准备、需求、结果清楚分开。'],
-  architecture: ['从整体到局部', '架构与流程', '先认识每个目录，再沿着真实依赖走到具体脚本。'],
+  architecture: ['从整体到局部', '项目思维导图', '先看一层，按需展开。目录用途、脚本职责与重复线索都能沿图找到。'],
   files: ['每个脚本都有位置', '文件与职责', '查看它实现什么、依赖谁，以及能做到哪里。'],
   duplicates: ['把分支重新收拢', '重复与冗余', '先看哪些功能可能重叠，再核对入口与必要差异。'],
   chat: ['保持主对话专注', '独立追问', '短一点，讲明白。需要更深入时，再继续问。']
@@ -90,7 +92,9 @@ async function refreshPage(preserve = false) {
     else if (selectedPage === 'duplicates') content = await duplicates();
     else content = await chat();
     if (request !== rendering || selectedPage !== ui.page) return;
+    disposeMap(); disposeMap = () => {};
     $('content').replaceChildren(content);
+    content.mountMap?.();
     if (saved) restorePosition(saved);
     if (selectedPage === 'conversations' && ui.before === null && !ui.paused) {
       const transcript = $('transcript');
@@ -102,7 +106,7 @@ async function refreshPage(preserve = false) {
 function overview() {
   const s = ui.state, c = s.coverage, root = body('');
   const stats = el('div', undefined, 'stats');
-  for (const [title, value, note] of [['项目会话', formatNumber(s.sessions), `${formatNumber(s.messages)} 条可读消息 · 自动跟随`], ['源码文件', `${formatNumber(c.source_read)} / ${formatNumber(c.source_files)}`, c.inventory_complete ? '本轮文件扫描完成' : '首轮扫描中，数量继续增加'], ['重复候选', c.inventory_complete ? formatNumber(s.duplicates) : '分析中', '候选供核对，不等于可删除'], ['未读范围', formatNumber(c.gaps), `${c.excluded_directories} 个目录未展开`]]) {
+  for (const [title, value, note] of [['项目会话', formatNumber(s.sessions), `${formatNumber(s.messages)} 条可读消息 · 自动跟随`], ['源码文件', `${formatNumber(c.source_read)} / ${formatNumber(c.source_files)}`, c.inventory_complete ? '本轮文件扫描完成' : '首轮扫描中，数量继续增加'], ['重复候选', c.inventory_complete ? formatNumber(s.duplicates) : '分析中', '候选供核对，不等于可删除']]) {
     const n = el('div', undefined, 'stat'); n.append(el('div', title, 'stat-title'), el('div', value, 'stat-value'), el('div', note, 'stat-note')); stats.append(n);
   }
   root.append(stats);
@@ -116,9 +120,9 @@ function overview() {
     recent.append(btn('进入这份对话，查看完整上下文 →', () => { ui.session = latest.conversation; ui.before = null; go('conversations'); }, 'reading-link'));
   } else recent.append(empty('正在寻找与这个项目关联的原生会话。\n你可以让 Codex / Claude 继续在原窗口工作。'));
   left.append(panel('现在在做什么', recent, tag('实时记录', 'green')));
-  const maps = panel('换个角度，认识项目');
-  for (const [icon, title, text, page] of [['◇', '看整体架构', '目录分别存放什么，彼此如何依赖', 'architecture'], ['▤', '找到具体脚本', '从职责、入口和引用走到每个文件', 'files'], ['⇄', '核对重复实现', '哪些代码可能承担相近的功能', 'duplicates']]) {
-    const n = btn('', () => go(page), 'map-entry'); n.append(el('span', icon, 'entry-icon')); const copy = body(''); copy.append(el('strong', title), el('small', text)); n.append(copy, el('span', '›', 'chevron')); maps.append(n);
+  const maps = panel('用两张图，认识项目');
+  for (const [icon, title, text, mode] of [['◇', '目录与流程线索', '先看整体分工，再展开真实的静态依赖', 'structure'], ['▤', '逐文件与重复线索', '每个脚本都有位置，相似实现会标记出来', 'files']]) {
+    const n = btn('', () => { resetMap(mode); go('architecture'); }, 'map-entry'); n.append(el('span', icon, 'entry-icon')); const copy = body(''); copy.append(el('strong', title), el('small', text)); n.append(copy, el('span', '›', 'chevron')); maps.append(n);
   }
   left.append(maps);
   if (ui.knowledge) {
@@ -132,7 +136,6 @@ function overview() {
   for (const [key, label] of [['too_large', '超过读取阈值'], ['decode_error', '编码暂不可读'], ['sensitive', '私密配置未读取'], ['binary', '二进制资源仅盘点']]) details.append(el('p', `${label}：${formatNumber(c.status_counts[key])}`));
   details.append(el('p', `排除目录：${formatNumber(c.excluded_directories)} 个，内部文件数量未知。`), el('p', '静态关系不是运行时序；日志中的工作状态不证明进程仍存活。')); coverage.append(details);
   right.append(panel('这份认识有多完整', coverage));
-  const follow = body(); follow.append(el('p', '这里的追问有自己的历史，不会写入主对话。用熟悉的语言问就可以。', 'coverage-line'), btn('打开独立追问 →', () => go('chat'), 'reading-link')); right.append(panel('不打断主对话', follow));
   grid.append(left, right); root.append(grid); return root;
 }
 async function conversations() {
@@ -201,7 +204,10 @@ async function files() {
   const data = await api(queryURL('/api/files', {q: ui.query, directory: ui.directory, scope: ui.scope, offset: ui.offset, limit: 60})), root = body('');
   const toolbar = body('toolbar'); toolbar.append(input('file-search', '搜索文件名或路径…', ui.query, value => { ui.query = value; ui.offset = 0; }));
   const select = el('select', undefined, 'compact-select'); select.setAttribute('aria-label', '文件显示范围'); for (const [value, label] of [['source', '脚本 / 源码'], ['all', '全部文件台账']]) { const o = el('option', label); o.value = value; o.selected = ui.scope === value; select.append(o); } select.onchange = () => { ui.scope = select.value; ui.offset = 0; refreshPage(); }; toolbar.append(select, el('span', `${formatNumber(data.total)} 个文件`, 'counter')); root.append(toolbar, breadcrumbs(ui.directory, path => { ui.directory = path; ui.offset = 0; refreshPage(); }));
-  const folders = body('folder-bar'); for (const f of data.folders) { const n = btn(`▤ ${f.name} · ${f.status === 'excluded' ? '未展开' : ui.scope === 'source' ? f.source : f.files}`, () => { ui.directory = f.path; ui.offset = 0; refreshPage(); }, 'folder-chip'); folders.append(n); } root.append(folders);
+  toolbar.append(btn('在思维导图中看', () => { resetMap('files', ui.directory); go('architecture'); }, 'button small ghost'));
+  const folders = body('folder-bar'); for (const f of data.folders.slice(0, ui.folderMore ? undefined : 6)) { const n = btn(`▤ ${f.name} · ${f.status === 'excluded' ? '未展开' : ui.scope === 'source' ? f.source : f.files}`, () => { ui.directory = f.path; ui.offset = 0; ui.folderMore = false; refreshPage(); }, 'folder-chip'); folders.append(n); }
+  if (data.folders.length > 6) folders.append(btn(ui.folderMore ? '收起目录' : `更多目录 · ${data.folders.length-6}`, () => { ui.folderMore = !ui.folderMore; refreshPage(true); }, 'folder-chip'));
+  root.append(folders);
   const split = body('split files-split'), list = body('scroll-panel'); list.dataset.scroll = 'file-list';
   for (const f of data.items) {
     const n = btn('', () => { ui.file = f.path; ui.codeStart = 1; ui.symbolOffset = 0; refreshPage(true); }, 'file-row' + (ui.file === f.path ? ' selected' : ''));
@@ -213,22 +219,162 @@ async function files() {
   else split.append(panel('从左侧选择一个脚本', empty('先看它实现什么。\n入口、依赖、定义与源码证据，可以逐层展开。')));
   root.append(split); return root;
 }
-async function architecture() {
-  const data = await api(queryURL('/api/architecture', {directory: ui.archDirectory})), root = body(''); root.append(breadcrumbs(ui.archDirectory, path => { ui.archDirectory = path; refreshPage(); }));
-  if (!data.complete) root.append(el('div', '正在读取文件。目录数量会继续更新，完整依赖关系在本轮扫描后补齐。', 'notice'));
-  const cards = body('architecture-cards'); for (const n of data.nodes) {
-    const card = btn('', () => { if (n.kind === 'file') { ui.file = n.path; go('files'); } else { ui.archDirectory = n.path; refreshPage(); } }, 'module');
-    const top = body('module-top'); top.append(el('span', '▤', 'entry-icon'), tag(n.status === 'excluded' ? '未展开' : n.source ? '代码模块' : '文档 / 资源', n.status === 'excluded' ? 'amber' : n.source ? 'green' : ''));
-    card.append(top, el('h2', n.name, 'module-name'), el('p', n.purpose || (n.status === 'excluded' ? '该目录未读取，内部数量未知。' : `${formatNumber(n.files)} 个文件，${formatNumber(n.source)} 个源码文件。`), 'module-note'), el('div', n.status === 'excluded' ? '范围说明已保留' : '展开这一层 →', 'module-bottom')); cards.append(card);
-  }
-  if (!data.nodes.length) cards.append(empty('该目录没有更多已展开的下级模块。可到文件页继续查看。')); root.append(cards);
-  const legend = body('diagram-legend'); legend.append(el('span', '◇ 目录用途来自结构与已读文档'), el('span', '→ 连线来自静态引用，不代表运行顺序')); root.append(legend);
-  const relationships = body('card-body relationship-list'); const edges = [...data.edges].sort((a, b) => b.count-a.count);
-  for (const e of edges.slice(0, ui.edgeLimit)) { const row = body('relationship'); row.append(el('span', basename(e.from)), el('span', '→', 'arrow'), el('span', basename(e.to)), tag(e.count+' 处引用')); row.title = e.from+' → '+e.to; relationships.append(row); }
-  if (!edges.length) relationships.append(el('p', data.complete ? '这一层尚未解析到跨目录静态引用。' : '完整依赖关系正在生成。', 'coverage-line'));
-  const relationsPanel = panel('这些模块怎样联系', relationships, tag(`${edges.length} 组关系`)); if (edges.length > ui.edgeLimit) relationsPanel.append(btn('展开更多关系', () => { ui.edgeLimit += 20; refreshPage(true); }, 'reading-link')); root.append(relationsPanel);
-  if (data.entries.length) { const entries = body('card-body link-list'); data.entries.forEach(f => entries.append(pathButton(f.path))); root.append(panel('这一层的脚本入口', entries)); } return root;
+function resetMap(mode = ui.graph.mode, directory = '') {
+  Object.assign(ui.graph, {mode, query: '', selected: null, fit: true, pan: {x: 0, y: 0, k: 1}});
+  delete ui.graph.pendingFocus;
+  ui.graph.expanded.clear(); ui.graph.offsets.clear(); ui.archDirectory = directory;
 }
+function svgElement(name, attrs = {}, text) {
+  const n = document.createElementNS('http://www.w3.org/2000/svg', name);
+  for (const [key, value] of Object.entries(attrs)) n.setAttribute(key, value);
+  if (text !== undefined) n.textContent = text;
+  return n;
+}
+function svgAction(node, label, action) {
+  node.setAttribute('role', 'button'); node.setAttribute('tabindex', '0'); node.setAttribute('aria-label', label);
+  node.addEventListener('click', event => { event.stopPropagation(); action(); });
+  node.addEventListener('keydown', event => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); event.stopPropagation(); action(); } });
+}
+async function architecture() {
+  const g = ui.graph, version = ui.state.source_version;
+  if (g.version !== version) { g.cache.clear(); g.version = version; }
+  const root = body('mindmap-page'), toolbar = body('mind-toolbar'), tabs = body('mind-tabs');
+  for (const [mode, label] of [['structure', '目录与流程线索'], ['files', '逐文件与重复线索']]) {
+    const tab = btn(label, () => { resetMap(mode); refreshPage(); }, 'mind-tab' + (g.mode === mode ? ' active' : ''));
+    tab.dataset.mapMode = mode; tab.setAttribute('aria-pressed', String(g.mode === mode)); tabs.append(tab);
+  }
+  toolbar.append(tabs);
+  const tools = body('mind-options');
+  if (g.mode === 'files') tools.append(input('map-search', '在全项目查找脚本…', g.query, value => { g.query = value; g.offsets.clear(); g.expanded.clear(); g.selected = null; g.fit = true; }));
+  const scope = el('select', undefined, 'compact-select'); scope.setAttribute('aria-label', '思维导图范围');
+  for (const [value, label] of [['source', g.mode === 'files' ? '脚本 / 源码' : '已展开的目录'], ['all', g.mode === 'files' ? '全部文件台账' : '含排除目录']]) { const o = el('option', label); o.value = value; o.selected = value === g.scope; scope.append(o); }
+  scope.onchange = () => { g.scope = scope.value; g.offsets.clear(); g.expanded.clear(); g.selected = null; g.fit = true; refreshPage(); };
+  tools.append(scope);
+  const deps = el('label', undefined, 'toggle-label'), check = el('input'); check.type = 'checkbox'; check.checked = g.dependencies;
+  check.onchange = () => { g.dependencies = check.checked; refreshPage(true); }; deps.append(check, el('span', '静态依赖')); tools.append(deps); toolbar.append(tools); root.append(toolbar);
+  root.append(breadcrumbs(ui.archDirectory, path => { resetMap(g.mode, path); refreshPage(); }));
+  const shell = body('mindmap-shell'), stage = body('mind-stage'); root.append(shell); shell.append(stage);
+  const svg = svgElement('svg', {class: 'mind-canvas', role: 'group', 'aria-label': g.mode === 'files' ? '逐文件思维导图，选择节点查看职责与重复线索' : '项目目录思维导图，展开分支查看分工'});
+  const plane = svgElement('g'); svg.append(plane); stage.append(svg);
+  const load = async (path, isRoot = false) => {
+    const q = isRoot && g.mode === 'files' ? g.query : '', offset = g.offsets.get(path) || 0;
+    const key = JSON.stringify([path, g.mode, g.scope, q, offset]);
+    if (!g.cache.has(key)) g.cache.set(key, api(queryURL('/api/tree', {directory: path, mode: g.mode, scope: g.scope, q, offset, limit: 8})));
+    let data;
+    try { data = await g.cache.get(key); } catch (error) { g.cache.delete(key); throw error; }
+    const nodes = await Promise.all(data.nodes.map(async record => ({...record, children: g.expanded.has(record.path) && record.expandable ? await load(record.path) : []})));
+    const changePage = next => { g.offsets.set(path, next); g.selected = null; refreshPage(true); };
+    if (offset > 0) nodes.unshift({name: '上一组', kind: 'pager', path: path+':previous', note: `回到第 ${Math.max(1, offset-7)} 项`, action: () => changePage(Math.max(0, offset-8)), children: []});
+    if (data.has_more) nodes.push({name: `还有 ${formatNumber(data.total-offset-data.nodes.length)} 项`, kind: 'pager', path: path+':next', note: `下一组 · 共 ${formatNumber(data.total)} 项`, action: () => changePage(offset+8), children: []});
+    return nodes;
+  };
+  const tree = {path: ui.archDirectory, name: g.query && g.mode === 'files' ? '搜索结果' : basename(ui.archDirectory) || ui.state.name, kind: 'root', children: await load(ui.archDirectory, true), x: 0, y: 0, width: 208, height: 88};
+  const positioned = [tree], edges = [];
+  function measure(node) { node.width = 236; node.height = node.kind === 'pager' ? 64 : 88; node.span = Math.max(node.height, node.children.reduce((sum, c) => sum+measure(c)+24, -24)); return node.span; }
+  function place(nodes, side, depth, center, parent) {
+    let y = center - nodes.reduce((sum, n) => sum+n.span+24, -24)/2;
+    for (const node of nodes) {
+      node.x = side * (338+(depth-1)*338); node.y = y+node.span/2; positioned.push(node); edges.push([parent, node]);
+      place(node.children, side, depth+1, node.y, node); y += node.span+24;
+    }
+  }
+  tree.children.forEach(measure);
+  const mid = Math.ceil(tree.children.length/2);
+  place(tree.children.slice(0, mid), 1, 1, 0, tree); place(tree.children.slice(mid), -1, 1, 0, tree);
+  for (const [a, b] of edges) {
+    const side = b.x > a.x ? 1 : -1, x1 = a.x+side*a.width/2, x2 = b.x-side*b.width/2, bend = (x1+x2)/2;
+    plane.append(svgElement('path', {d: `M${x1},${a.y} C${bend},${a.y} ${bend},${b.y} ${x2},${b.y}`, class: 'mind-edge'}));
+  }
+  let dependencyCount = 0;
+  if (g.dependencies) {
+    const data = await api(queryURL('/api/architecture', {directory: ui.archDirectory})), byPath = new Map(positioned.map(n => [n.path, n]));
+    const defs = svgElement('defs'), marker = svgElement('marker', {id: 'dependency-arrow', viewBox: '0 0 10 10', refX: 9, refY: 5, markerWidth: 5, markerHeight: 5, orient: 'auto-start-reverse'});
+    marker.append(svgElement('path', {d: 'M0 0 L10 5 L0 10 Z', fill: '#879cc0'})); defs.append(marker); svg.prepend(defs);
+    for (const edge of data.edges) {
+      const a = byPath.get(edge.from), b = byPath.get(edge.to); if (!a || !b) continue;
+      const ay = a.y+(b.y > a.y ? a.height/2 : -a.height/2), by = b.y+(b.y > a.y ? -b.height/2 : b.height/2);
+      const path = svgElement('path', {d: `M${a.x},${ay} C${a.x+70},${(ay+by)/2} ${b.x+70},${(ay+by)/2} ${b.x},${by}`, class: 'mind-dependency', 'marker-end': 'url(#dependency-arrow)'});
+      path.append(svgElement('title', {}, `${edge.from} → ${edge.to} · ${edge.count} 处静态引用`)); plane.append(path); dependencyCount++;
+    }
+  }
+  const selectNode = node => { g.selected = node.path; g.pendingFocus = node.path; ui.codeStart = 1; ui.symbolOffset = 0; refreshPage(true); };
+  for (const node of positioned) {
+    const selected = g.selected !== null && node.path === g.selected;
+    const group = svgElement('g', {class: 'mind-node '+node.kind+(selected ? ' selected' : ''), transform: `translate(${node.x-node.width/2} ${node.y-node.height/2})`, 'data-path': node.path});
+    group.append(svgElement('rect', {width: node.width, height: node.height, rx: 12}));
+    const label = node.kind === 'root' ? (g.mode === 'files' ? '逐文件职责图' : '项目结构图') : node.kind === 'pager' ? '继续浏览' : node.kind === 'folder' ? '▤ 目录' : node.duplicates ? `相似候选 · ${node.duplicates} 组` : node.entries ? '脚本 · 含主入口' : '文件';
+    group.append(svgElement('text', {x: 18, y: 22, class: 'mind-kicker'+(node.duplicates ? ' duplicate' : '')}, label));
+    group.append(svgElement('text', {x: 18, y: 44, class: 'mind-name'}, short(node.name, node.kind === 'root' ? 20 : 24)));
+    let note = node.kind === 'root' ? g.query ? '全项目匹配 · 按组浏览' : '点击分支，逐层认识项目' : node.kind === 'folder' ? node.status === 'excluded' ? '已排除 · 内部内容未读取' : `${formatNumber(node.source)} 个脚本 · ${formatNumber(node.files)} 个文件` : node.kind === 'pager' ? '' : node.purpose || statusName(node.status);
+    if (node.kind === 'pager') group.querySelector('.mind-kicker').textContent = node.note;
+    else group.append(svgElement('text', {x: 18, y: 67, class: 'mind-note'}, short(note.replace(/\s+/g, ' '), 27)));
+    group.append(svgElement('title', {}, `${node.path || ui.state.project}\n${node.purpose || note}`));
+    svgAction(group, node.kind === 'pager' ? node.name : `查看 ${node.name}`, () => node.action ? node.action() : selectNode(node));
+    if (node.expandable) {
+      const toggle = svgElement('g', {class: 'mind-expand', transform: `translate(${node.width-14} 14)`, 'data-expand': node.path});
+      toggle.append(svgElement('circle', {r: 12}), svgElement('text', {'text-anchor': 'middle', y: 4}, g.expanded.has(node.path) ? '−' : '+'));
+      svgAction(toggle, (g.expanded.has(node.path) ? '收起 ' : '展开 ')+node.name, () => { g.expanded.has(node.path) ? g.expanded.delete(node.path) : g.expanded.add(node.path); refreshPage(true); }); group.append(toggle);
+      group.addEventListener('dblclick', () => { resetMap(g.mode, node.path); refreshPage(); });
+    }
+    plane.append(group);
+  }
+  if (!tree.children.length) stage.append(el('div', '这一层暂时没有匹配节点。可以更改范围，或返回上一级。', 'mind-empty'));
+  const controls = body('mind-controls'), zoomLabel = el('span', '', 'mind-zoom'); let width = 0, height = 0;
+  function transform() { plane.setAttribute('transform', `translate(${width/2+g.pan.x} ${height/2+g.pan.y}) scale(${g.pan.k})`); zoomLabel.textContent = Math.round(g.pan.k*100)+'%'; }
+  function fit() {
+    const minX = Math.min(...positioned.map(n => n.x-n.width/2)), maxX = Math.max(...positioned.map(n => n.x+n.width/2));
+    const minY = Math.min(...positioned.map(n => n.y-n.height/2)), maxY = Math.max(...positioned.map(n => n.y+n.height/2));
+    const k = Math.max(.12, Math.min(1, (width-90)/(maxX-minX), (height-120)/(maxY-minY)));
+    g.pan = {x: -(minX+maxX)*k/2, y: -(minY+maxY)*k/2, k}; g.fit = false; transform();
+  }
+  function zoom(factor, x = width/2, y = height/2) {
+    const previous = g.pan.k, next = Math.max(.12, Math.min(2.5, previous*factor));
+    g.pan.x = x-width/2-(x-width/2-g.pan.x)*next/previous; g.pan.y = y-height/2-(y-height/2-g.pan.y)*next/previous; g.pan.k = next; transform();
+  }
+  const zoomOut = btn('−', () => zoom(1/1.2), 'mind-control'), zoomIn = btn('+', () => zoom(1.2), 'mind-control'); zoomOut.setAttribute('aria-label', '缩小思维导图'); zoomIn.setAttribute('aria-label', '放大思维导图');
+  controls.append(zoomOut, zoomLabel, zoomIn, btn('适应画布', fit, 'mind-control'), btn('收起分支', () => { g.expanded.clear(); g.selected = null; g.fit = true; refreshPage(); }, 'mind-control'), btn('全屏', async () => { try { document.fullscreenElement ? await document.exitFullscreen() : await shell.requestFullscreen(); } catch (error) { notice(error.message, true); } }, 'mind-control'));
+  stage.append(controls, el('div', '拖动画布平移 · 滚轮缩放 · + 展开分支', 'mind-hint'));
+  const legend = body('mind-legend'); legend.append(el('span', '— 目录包含关系'), el('span', g.dependencies ? `⇢ 当前可见节点间 ${dependencyCount} 组静态依赖` : '静态依赖可按需开启'), el('span', '依赖是流程线索，运行顺序需进一步核实'));
+  root.append(legend);
+  if (!ui.state.coverage.inventory_complete) root.append(el('p', '正在实际读取文件，节点与数量会继续更新。', 'helper'));
+  if (g.selected !== null) {
+    const node = positioned.find(n => n.path === g.selected);
+    if (node && node.kind !== 'pager') {
+      const drawer = el('aside', undefined, 'mind-drawer'), heading = body('mind-drawer-top'); heading.append(el('span', '节点详情'), btn('×', () => { g.selected = null; refreshPage(true); }, 'icon-button')); drawer.append(heading); shell.append(drawer);
+      if (node.kind === 'file') {
+        const actions = body('mind-drawer-actions'); actions.append(btn('打开完整文件页 →', () => { ui.file = node.path; go('files'); }, 'reading-link')); drawer.append(actions, await fileDetails(node.path));
+      } else {
+        const copy = body('mind-folder-detail'); copy.append(el('h2', node.name), el('p', node.path || ui.state.project, 'detail-path'));
+        copy.append(el('p', node.purpose || '先沿分支查看文件分工。目录用途可继续结合 README、入口与调用证据核实。', 'responsibility'));
+        if (node.kind !== 'root') copy.append(el('p', `${formatNumber(node.source)} 个源码文件 · ${formatNumber(node.entries)} 个主入口线索`, 'coverage-line'));
+        const actions = body('mind-folder-actions');
+        if (node.expandable) actions.append(btn('聚焦这个分支', () => { resetMap(g.mode, node.path); refreshPage(); }, 'button small primary'));
+        actions.append(btn('查看逐文件图', () => { resetMap('files', node.path); refreshPage(); }, 'button small'), btn('查看文件清单', () => { ui.directory = node.path; ui.file = null; ui.offset = 0; go('files'); }, 'button small ghost'));
+        copy.append(actions); drawer.append(copy);
+      }
+    }
+  }
+  svg.addEventListener('wheel', event => { event.preventDefault(); const r = svg.getBoundingClientRect(); zoom(Math.exp(-event.deltaY*.0015), event.clientX-r.left, event.clientY-r.top); }, {passive: false});
+  let dragging = null;
+  svg.addEventListener('pointerdown', event => { if (event.button !== 0 || event.target.closest('.mind-node')) return; dragging = {x: event.clientX, y: event.clientY}; svg.setPointerCapture(event.pointerId); svg.classList.add('dragging'); });
+  svg.addEventListener('pointermove', event => { if (!dragging) return; g.pan.x += event.clientX-dragging.x; g.pan.y += event.clientY-dragging.y; dragging = {x: event.clientX, y: event.clientY}; transform(); });
+  const endDrag = () => { dragging = null; svg.classList.remove('dragging'); }; svg.addEventListener('pointerup', endDrag); svg.addEventListener('pointercancel', endDrag);
+  root.mountMap = () => {
+    for (const text of plane.querySelectorAll('.mind-name, .mind-note')) {
+      const available = Number(text.parentNode.querySelector('rect').getAttribute('width'))-36;
+      const full = text.textContent; let length = full.length;
+      while (length > 1 && text.getComputedTextLength() > available) { length--; text.textContent = full.slice(0, length)+'…'; }
+    }
+    const resize = () => {
+      width = stage.clientWidth; height = stage.clientHeight; svg.setAttribute('viewBox', `0 0 ${width} ${height}`);
+      if (g.pendingFocus !== undefined) { const selected = positioned.find(n => n.path === g.pendingFocus); if (selected) { g.pan.x = -selected.x*g.pan.k; g.pan.y = -selected.y*g.pan.k; } delete g.pendingFocus; g.fit = false; }
+      g.fit ? fit() : transform();
+    };
+    const observer = new ResizeObserver(resize); observer.observe(stage); resize(); disposeMap = () => observer.disconnect();
+  };
+  return root;
+}
+
 function duplicateCard(g, key) {
   const labels = {'same-file': '文件内容相同', 'same-implementation': '函数实现相同', 'renamed-implementation': '局部改名后的相同实现', 'role-overlap': '职责重叠线索'};
   const n = body('duplicate-card'), top = body('duplicate-top'); top.append(el('h3', labels[g.kind] || g.kind), tag(g.confidence === 'high' ? '较强证据' : '需要核对', g.confidence === 'high' ? 'blue' : 'amber')); n.append(top, el('p', g.reason));

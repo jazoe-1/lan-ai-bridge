@@ -19,6 +19,12 @@
       "data": "labelled synthetic project and messages; no real AI calls"
     },
     {
+      "file": "web-file-map.png",
+      "page": "file-mindmap",
+      "kind": "actual interactive SVG mind map in live app",
+      "data": "labelled synthetic project; duplicate badges and real file drawer"
+    },
+    {
       "file": "web-files.png",
       "page": "files",
       "kind": "actual live local HTTP app in isolated browser",
@@ -44,5 +50,5 @@
     }
   ],
   "runtime_errors": [],
-  "checks": "navigation, file selection, live append, independent local follow-up, knowledge toggle, responsive layout"
+  "checks": "navigation, mind-map branch expansion, zoom, pointer drag, map switching, duplicate badges, file drawer, file selection, live append, independent local follow-up, knowledge toggle, responsive layout"
 }

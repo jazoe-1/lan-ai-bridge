@@ -32,8 +32,10 @@ class LiveTests(unittest.TestCase):
             path.write_text(json.dumps({"agent": "claude", "phase": "result", "text": "initial"}) + "\n", encoding="utf-8")
             store = SessionStore()
             stop = threading.Event()
-            thread = threading.Thread(target=tail_jsonl, args=(path, store, stop, True), daemon=True)
+            ready = threading.Event()
+            thread = threading.Thread(target=tail_jsonl, args=(path, store, stop, True, ready), daemon=True)
             thread.start()
+            self.assertTrue(ready.wait(3), "append cursor should be established before writing")
             with path.open("a", encoding="utf-8") as handle:
                 handle.write(json.dumps({"agent": "claude", "phase": "result", "text": "live append"}) + "\n")
                 handle.flush()
@@ -41,6 +43,7 @@ class LiveTests(unittest.TestCase):
             while time.time() < deadline and not any(event.text == "live append" for event in store.snapshot()):
                 time.sleep(0.05)
             stop.set()
+            thread.join(2)
             self.assertTrue(any(event.text == "live append" for event in store.snapshot()))
 
 

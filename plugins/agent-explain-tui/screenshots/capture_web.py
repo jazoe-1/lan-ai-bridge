@@ -148,7 +148,7 @@ def main():
             browser.wait("document.querySelector('#content .stats') && document.querySelector('#connection').textContent.includes('正常')")
             for page in ["overview", "conversations", "architecture", "files", "duplicates", "chat"]:
                 browser.evaluate(f"document.querySelector('[data-page=\"{page}\"]').click()")
-                condition = {"overview": "document.querySelector('#content .stats')", "conversations": "document.querySelector('.message')", "architecture": "document.querySelector('.module')", "files": "document.querySelector('.file-row')", "duplicates": "document.querySelector('.duplicate-card') || document.querySelector('#content .empty-state')", "chat": "document.querySelector('#chat-question')"}[page]
+                condition = {"overview": "document.querySelector('#content .stats')", "conversations": "document.querySelector('.message')", "architecture": "document.querySelector('.mind-node')", "files": "document.querySelector('.file-row')", "duplicates": "document.querySelector('.duplicate-card') || document.querySelector('#content .empty-state')", "chat": "document.querySelector('#chat-question')"}[page]
                 browser.wait(condition)
                 if page == "files" and not args.url:
                     browser.evaluate("[...document.querySelectorAll('.file-row')].find(n=>n.querySelector('.file-path')?.textContent==='services/file_reader.py').click()")
@@ -160,7 +160,61 @@ def main():
                 screenshot = output / ("web-"+page+".png")
                 browser.screenshot(screenshot)
                 records.append({"file": screenshot.name, "page": page, "kind": "actual live local HTTP app in isolated browser", "data": "private existing project" if args.url else "labelled synthetic project and messages; no real AI calls"})
+                if page == "architecture":
+                    if not args.url:
+                        initial = browser.evaluate("document.querySelectorAll('.mind-node').length")
+                        browser.evaluate("document.querySelector('[data-expand=\"services\"]').dispatchEvent(new MouseEvent('click', {bubbles:true}))")
+                        browser.wait(f"document.querySelectorAll('.mind-node').length>{initial}")
+                        before_zoom = browser.evaluate("document.querySelector('.mind-zoom').textContent")
+                        browser.evaluate("document.querySelector('[aria-label=\"放大思维导图\"]').click()")
+                        browser.wait("document.querySelector('.mind-zoom').textContent!=="+json.dumps(before_zoom))
+                        old_transform = browser.evaluate("document.querySelector('.mind-canvas>g').getAttribute('transform')")
+                        point = browser.evaluate("(()=>{const r=document.querySelector('.mind-canvas').getBoundingClientRect();return {x:r.x+40,y:r.y+85}})()")
+                        browser.command("Input.dispatchMouseEvent", {"type": "mousePressed", "x": point["x"], "y": point["y"], "button": "left", "clickCount": 1})
+                        browser.command("Input.dispatchMouseEvent", {"type": "mouseMoved", "x": point["x"]+75, "y": point["y"]+30, "buttons": 1})
+                        browser.command("Input.dispatchMouseEvent", {"type": "mouseReleased", "x": point["x"]+75, "y": point["y"]+30, "button": "left", "clickCount": 1})
+                        browser.wait("document.querySelector('.mind-canvas>g').getAttribute('transform')!=="+json.dumps(old_transform))
+                    browser.evaluate("document.querySelector('[data-map-mode=\"files\"]').click()")
+                    browser.wait("document.querySelector('#map-search') && document.querySelector('.mind-node')")
+                    if not args.url:
+                        browser.evaluate("document.querySelector('[data-expand=\"services\"]').dispatchEvent(new MouseEvent('click', {bubbles:true}))")
+                        browser.wait("document.querySelector('.mind-node[data-path=\"services/file_reader.py\"]')")
+                        browser.evaluate("document.querySelector('.mind-node[data-path=\"services/file_reader.py\"]').dispatchEvent(new MouseEvent('click', {bubbles:true}))")
+                        browser.wait("document.querySelector('.mind-drawer .detail-header h2')?.textContent==='file_reader.py'")
+                        browser.wait("document.querySelector('.mind-node .duplicate')")
+                        # The map must keep expansion, zoom and selection during a live source update.
+                        map_version = browser.evaluate("ui.state.source_version")
+                        map_zoom = browser.evaluate("document.querySelector('.mind-zoom').textContent")
+                        with (project / "services/file_reader.py").open("a", encoding="utf-8") as handle:
+                            handle.write("\n# Live map refresh verification\n")
+                        browser.wait(f"ui.state.source_version>{map_version}")
+                        browser.wait("document.querySelector('.mind-drawer .detail-header h2')?.textContent==='file_reader.py'")
+                        browser.wait("document.querySelector('.mind-node[data-path=\"services/file_reader.py\"].selected') && document.querySelector('.mind-zoom').textContent==="+json.dumps(map_zoom))
+                    time.sleep(.2)
+                    screenshot = output / "web-file-map.png"
+                    browser.screenshot(screenshot)
+                    records.append({"file": screenshot.name, "page": "file-mindmap", "kind": "actual interactive SVG mind map in live app", "data": "private existing project" if args.url else "labelled synthetic project; duplicate badges and real file drawer"})
             if not args.url:
+                # A large branch is paged without silently dropping scripts.
+                generated = project / "many"
+                generated.mkdir()
+                for index in range(19):
+                    (generated / f"part_{index:02}.py").write_text(f"VALUE = {index}\n", encoding="utf-8")
+                end = time.monotonic()+6
+                while not any(f.path == "many/part_18.py" for f in reader.source.snapshot().files) and time.monotonic() < end:
+                    time.sleep(.05)
+                browser.evaluate("document.querySelector('[data-page=\"architecture\"]').click()")
+                browser.wait("document.querySelector('#map-search')")
+                browser.evaluate("document.querySelector('#map-search').value='many/part_'; document.querySelector('#map-search').dispatchEvent(new Event('input'))")
+                browser.wait("document.querySelector('.mind-node[data-path=\"many/part_00.py\"]')")
+                seen = set()
+                for page_index in range(3):
+                    browser.wait(f"document.querySelector('.mind-node[data-path=\"many/part_{page_index*8:02}.py\"]')")
+                    seen.update(browser.evaluate("[...document.querySelectorAll('.mind-node.file')].map(n=>n.dataset.path)"))
+                    if page_index < 2:
+                        browser.evaluate("[...document.querySelectorAll('.mind-node.pager')].find(n=>n.dataset.path.endsWith(':next')).dispatchEvent(new MouseEvent('click', {bubbles:true}))")
+                if len(seen) != 19:
+                    raise RuntimeError("Mind-map pagination lost scripts")
                 browser.evaluate("document.querySelector('[data-page=\"conversations\"]').click()")
                 browser.wait("document.querySelector('.message')")
                 with log.open("a", encoding="utf-8") as handle:
@@ -179,9 +233,13 @@ def main():
                     raise RuntimeError("Mobile layout overflows horizontally")
                 browser.screenshot(output / "web-mobile.png")
                 records.append({"file": "web-mobile.png", "page": "overview-mobile", "kind": "actual responsive live web app", "data": "labelled synthetic project and messages"})
+                browser.evaluate("document.querySelector('[data-page=\"architecture\"]').click()")
+                browser.wait("document.querySelector('.mind-canvas')")
+                if not browser.evaluate("document.documentElement.scrollWidth<=innerWidth+1"):
+                    raise RuntimeError("Mobile mind map layout overflows horizontally")
             if browser.errors:
                 raise RuntimeError("Browser exceptions: "+json.dumps(browser.errors)[:2000])
-            (output / "web-capture.json").write_text(json.dumps({"records": records, "runtime_errors": browser.errors, "checks": "navigation, file selection, live append, independent local follow-up, knowledge toggle, responsive layout" if not args.url else "existing project navigation"}, ensure_ascii=False, indent=2), encoding="utf-8")
+            (output / "web-capture.json").write_text(json.dumps({"records": records, "runtime_errors": browser.errors, "checks": "navigation, mind-map branch expansion, zoom, pointer drag, map switching, duplicate badges, file drawer, file selection, live append, independent local follow-up, knowledge toggle, responsive layout" if not args.url else "existing project navigation and two live mind maps"}, ensure_ascii=False, indent=2), encoding="utf-8")
             print(json.dumps({"screenshots": len(records), "output": str(output), "result": "passed"}))
         finally:
             if browser:

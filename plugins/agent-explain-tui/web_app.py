@@ -19,7 +19,7 @@ from pathlib import Path, PurePosixPath
 
 from ai_chat import AssistantRunner
 from audit_ai import SemanticAudit
-from codex_follow import _claim_state, _remove_owned_state, project_state_path
+from codex_follow import _remove_owned_state, project_state_path
 from codex_launcher import launch_codex
 from conversation_index import ConversationMonitor
 from explain import explain_text
@@ -29,6 +29,37 @@ from tui import Chat, build_parser, parse_reader_options
 
 WEB_DIR = Path(__file__).with_name("web")
 ASSETS = {"/": ("index.html", "text/html; charset=utf-8"), "/app.js": ("app.js", "text/javascript; charset=utf-8"), "/style.css": ("style.css", "text/css; charset=utf-8")}
+
+
+class ProjectLease:
+    """OS-owned project lock; an incomplete JSON marker is never a lock."""
+    def __init__(self, path):
+        self.path, self.handle = path, None
+
+    def acquire(self):
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        handle = self.path.open("a+b")
+        try:
+            if os.name == "nt":
+                import msvcrt
+                if self.path.stat().st_size == 0:
+                    handle.write(b"0")
+                    handle.flush()
+                handle.seek(0)
+                msvcrt.locking(handle.fileno(), msvcrt.LK_NBLCK, 1)
+            else:
+                import fcntl
+                fcntl.flock(handle.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError:
+            handle.close()
+            return False
+        self.handle = handle
+        return True
+
+    def close(self):
+        if self.handle:
+            self.handle.close()
+            self.handle = None
 
 
 def conversation_key(path):
@@ -131,15 +162,19 @@ class Reader:
             audit = self.source.snapshot()
             paths = {file.path: file for file in audit.files}
             outgoing, incoming, calls, duplicates = defaultdict(list), defaultdict(list), defaultdict(list), defaultdict(list)
-            folders = defaultdict(lambda: {"files": 0, "source": 0})
+            folders = defaultdict(lambda: {"files": 0, "source": 0, "entries": 0})
+            children = defaultdict(list)
             for file in audit.files:
                 if file.kind == "directory":
                     folders[file.path.rstrip("/")]
+                    children[str(PurePosixPath(file.path.rstrip("/")).parent)].append(file)
                     continue
+                children[str(PurePosixPath(file.path).parent)].append(file)
                 parent = PurePosixPath(file.path).parent
                 while True:
                     folders[str(parent)]["files"] += 1
                     folders[str(parent)]["source"] += file.kind == "source"
+                    folders[str(parent)]["entries"] += bool(file.entries)
                     if str(parent) == ".":
                         break
                     parent = parent.parent
@@ -151,7 +186,7 @@ class Reader:
             for i, group in enumerate(audit.duplicates):
                 for path in {m["path"] for m in group["members"]}:
                     duplicates[path].append(i)
-            self._index = {"audit": audit, "paths": paths, "outgoing": outgoing, "incoming": incoming, "calls": calls, "duplicates": duplicates, "folders": folders}
+            self._index = {"audit": audit, "paths": paths, "outgoing": outgoing, "incoming": incoming, "calls": calls, "duplicates": duplicates, "folders": folders, "children": children}
             self._index_version = version
             return self._index
 
@@ -213,6 +248,32 @@ class Reader:
         audit = self.source.snapshot()
         groups = [g for g in audit.duplicates if not query or any(query.casefold() in m["path"].casefold() for m in g["members"])]
         return {"total": len(groups), "items": groups[offset:offset+limit], "complete": audit.complete, "offset": offset}
+
+    def tree(self, directory="", mode="structure", scope="source", offset=0, limit=8, query=""):
+        index = self.index()
+        records = index["children"].get(directory or ".", [])
+        if query:
+            records = [f for f in index["audit"].files if f.kind != "directory" and (scope == "all" or f.kind == "source") and query.casefold() in f.path.casefold()]
+        elif mode == "structure":
+            folders = [f for f in records if f.kind == "directory" and (scope == "all" or f.status != "excluded")]
+            records = folders or [f for f in records if f.kind == "source"]
+        else:
+            records = [f for f in records if scope == "all" or (f.kind == "directory" and index["folders"][f.path.rstrip("/")]["source"] > 0) or f.kind == "source"]
+        def order(record):
+            source_count = index["folders"].get(record.path.rstrip("/"), {}).get("source", 0)
+            return (record.kind != "directory", -source_count if mode == "structure" and not query else 0, record.path.casefold())
+        records = sorted(records, key=order)
+        nodes = []
+        for record in records[offset:offset+limit]:
+            path = record.path.rstrip("/")
+            is_folder = record.kind == "directory"
+            counts = index["folders"].get(path, {})
+            readme = index["paths"].get(path+"/README.md") if is_folder else None
+            nodes.append({"path": path, "name": PurePosixPath(path).name, "kind": "folder" if is_folder else "file", "status": record.status,
+                          "purpose": (readme.purpose if readme and readme.status == "read" else record.purpose or record.reason)[:180],
+                          "source": counts.get("source", 1 if record.kind == "source" else 0), "entries": counts.get("entries", int(bool(record.entries))),
+                          "files": counts.get("files", 1), "duplicates": len(index["duplicates"].get(record.path, [])), "expandable": is_folder and record.status != "excluded"})
+        return {"directory": directory, "nodes": nodes, "total": len(records), "offset": offset, "has_more": offset+limit < len(records), "complete": index["audit"].complete}
 
     def ask(self, question, file=None, conversation=None, message_id=None):
         if self._closed.is_set():
@@ -342,6 +403,8 @@ class Handler(BaseHTTPRequestHandler):
                 data = reader.file(value("path"), number("start", 1, 1), number("limit", 120, 1, 250), number("symbol_offset", 0))
             elif url.path == "/api/architecture":
                 data = reader.architecture(value("directory"))
+            elif url.path == "/api/tree":
+                data = reader.tree(value("directory"), value("mode", "structure"), value("scope", "source"), number("offset", 0), number("limit", 8, 1, 30), value("q"))
             elif url.path == "/api/duplicates":
                 data = reader.duplicate_groups(value("q"), number("offset", 0), number("limit", 30, 1, 60))
             elif url.path == "/api/chat":
@@ -440,8 +503,8 @@ def main(argv=None):
     url = existing_reader(marker, root)
     if url:
         return reuse(url)
-    launching = marker.with_suffix(".launch.json")
-    if not _claim_state(launching, root):
+    lease = ProjectLease(marker.with_suffix(".lock"))
+    if not lease.acquire():
         for _ in range(30):
             time.sleep(.1)
             url = existing_reader(marker, root)
@@ -458,7 +521,7 @@ def main(argv=None):
                         assistant=args.assistant, assistant_cmd=args.assistant_cmd, executable=args.assistant_executable, timeout=args.assistant_timeout, storage=storage, chat_file=args.chat_file)
         server = LocalServer(reader, args.port)
     except BaseException:
-        _remove_owned_state(launching, os.getpid())
+        lease.close()
         raise
     server.url = with_view(server.url)
     marker.write_text(json.dumps({"pid": os.getpid(), "project": str(root), "url": server.url}), encoding="utf-8")
@@ -467,7 +530,6 @@ def main(argv=None):
     print("Agent Explain 本地网页阅读器：" + server.url, flush=True)
     print("仅本机可访问。终止阅读器不会停止 Codex；可在页面设置中停止服务。", flush=True)
     reader.start(args.poll_interval, args.follow)
-    _remove_owned_state(launching, os.getpid())
     if args.launch_codex:
         try:
             result = launch_codex(args.codex_executable, args.codex_arg, root, args.codex_launch_mode, args.codex_title)
@@ -491,6 +553,7 @@ def main(argv=None):
         server.server_close()
         reader.close()
         _remove_owned_state(marker, os.getpid())
+        lease.close()
     return 0
 
 

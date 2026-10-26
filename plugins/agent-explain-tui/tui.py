@@ -142,7 +142,7 @@ class AgentSession:
                 self.process.terminate()
 
 
-def tail_jsonl(path: Path, store: SessionStore, stop: threading.Event, start_at_end: bool = False) -> None:
+def tail_jsonl(path: Path, store: SessionStore, stop: threading.Event, start_at_end: bool = False, ready: threading.Event | None = None) -> None:
     """Follow appended JSONL events so an already-running agent can be watched."""
     position = 0
     initialized = False
@@ -151,9 +151,12 @@ def tail_jsonl(path: Path, store: SessionStore, stop: threading.Event, start_at_
             stop.wait(0.25)
             continue
         try:
-            if start_at_end and not initialized:
-                position = path.stat().st_size
+            if not initialized:
+                if start_at_end:
+                    position = path.stat().st_size
                 initialized = True
+                if ready:
+                    ready.set()
             with path.open("r", encoding="utf-8") as handle:
                 handle.seek(position)
                 while line := handle.readline():
