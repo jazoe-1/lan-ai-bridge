@@ -2,6 +2,37 @@
 
 实时阅读侧栏：保留 Codex/Claude 的用户消息、准备和结果，过滤工具命令与内部 reasoning/thinking。提供实际代码探索、两份项目地图、逐文件职责和调用证据、重复冗余候选、可关闭的短知识卡和独立追问。建议 Python 3.12+，Windows/macOS 使用同一套程序，无需第三方运行依赖。
 
+## 单独运行，读取正在开发的项目
+
+`agent-explain` 是独立阅读器。Codex 可以先在任何终端或窗口中正常工作；在另一个终端指定项目目录即可接入，不需要从 `codex-follow` 启动，也不需要恢复或重启主会话。只读阅读和项目图无需安装或登录 AI CLI。
+
+Windows 直接运行：
+
+```powershell
+& "F:\AI\newP\plugins\agent-explain-tui\bin\agent-explain.cmd" "F:\AI\newP"
+```
+
+macOS 直接运行：
+
+```bash
+python3 /path/to/newP/plugins/agent-explain-tui/tui.py /Users/you/work/project
+```
+
+把插件的 `bin` 目录加入 PATH 后可以用 `agent-explain "项目路径"`；macOS 先执行 `chmod +x /path/to/newP/plugins/agent-explain-tui/bin/agent-explain`。不指定路径时读取当前目录，原来的 `--project-root` 参数仍可使用。
+
+阅读器会同时检查两个来源：项目文件本身，以及匹配该项目 cwd/workspace 的历史和正在写入的会话。Codex 工作时，新增、修改、删除文件会更新文件台账、依赖图和重复候选；同项目新会话也自动出现。对话默认每 0.5 秒检查，项目文件每 3 秒检查，实际延迟还取决于文件数量和消息何时落盘。
+
+```powershell
+agent-explain "F:\AI\newP" --view files
+agent-explain "F:\AI\newP" --view conversations
+agent-explain "F:\AI\newP" --poll-interval 0.5 --file-poll-interval 1
+agent-explain "F:\AI\newP" --codex-home E:\huashiGZ\.codex --list-sessions
+```
+
+`o` 打开全部项目会话，`[` / `]` 切换，`f` 看每个文件，`m` 看主要流程，`b` 看重复候选，`c` 独立追问，`k` 开关简短解释。追问真实 AI 时添加 `--assistant codex` 或 `--assistant claude`；默认 `local` 是本地知识卡。
+
+会话列表显示最近保存的轮次状态 `working` / `completed` / `interrupted` / `unknown`。这是日志中的状态，不能用来证明 CLI 进程仍存活；崩溃时可能遗留 `working`。未保存到文件的流式文字暂时不可见。阅读器只读项目和主会话，按 `q` 不会停止原来的 Codex；只有用户追问或主动导出时才保存独立历史或报告。
+
 ## 已有会话直接接入
 
 保持原来的 Codex/Claude 终端运行，另开终端：
@@ -26,9 +57,9 @@ python tui.py --project-root F:\AI\newP --list-sessions
 
 `--list-sessions` 只列来源、ID、消息数、项目、分支，不输出正文。`--no-auto-discover` 仅扫描项目和指定来源，`--no-follow` 读一次快照，`--poll-interval` 调整检查频率。原生 JSONL 不再因 8 MB 或 200 会话默认上限丢弃；完整历史占用相应内存。
 
-## ? Codex ????
+## 与 Codex 同时启动
 
-?????????????? Codex ???????? `--launch-codex`??? `--start-codex`??
+如果希望一次命令同时打开原生 Codex 和阅读侧栏，使用 `--launch-codex`（别名 `--start-codex`）：
 
 ```powershell
 python F:\AI\newP\plugins\agent-explain-tui\tui.py --project-root F:\AI\newP --launch-codex --assistant local
@@ -38,17 +69,17 @@ python F:\AI\newP\plugins\agent-explain-tui\tui.py --project-root F:\AI\newP --l
 python3 /path/to/newP/plugins/agent-explain-tui/tui.py --project-root /Users/you/work/project --launch-codex --assistant local
 ```
 
-Windows ? `auto` ????? Windows Terminal ?????? Codex??? Windows Terminal ?????????macOS ?? Terminal.app ?????????? Codex ????????????????????????????????????????Codex ?????????????????????? `q` ?????????? Codex?
+Windows 的 `auto` 模式优先在 Windows Terminal 新标签页打开 Codex，没有 Windows Terminal 时使用独立控制台；macOS 使用 Terminal.app。侧栏读取 Codex 保存的会话文件，Codex 的输入与审批继续在原生窗口中进行。按 `q` 只退出侧栏。
 
-??????? `auto`?`wt`?`conhost`?`terminal`?`process`??????? `auto`?`process` ?????????????Codex ???????????????
+可选模式：`auto`、`wt`、`conhost`、`terminal`、`process`。正常使用保持 `auto`；`process` 主要用于测试。可执行文件与参数分开传入：
 
 ```powershell
 python tui.py --project-root F:\AI\newP --launch-codex --codex-executable codex --codex-arg=--model --codex-arg gpt-5
 ```
 
-? `--codex-arg=--model` ????????????????? `--codex-arg` ?? Codex ??????
+以连字符开头的参数使用 `--codex-arg=--model` 形式；每个 `--codex-arg` 对应 Codex 的一个参数。
 
-`--codex-home` ???????????????????? Codex??????????? `CODEX_HOME`???????????`--codex-cmd` ?????????????/?????????????????? Codex ???????? `--launch-codex`??? Codex ?????????????????????????????
+`--codex-home` 指定侧栏读取的会话目录；同时启动 Codex 时，应先将相同路径设置为 `CODEX_HOME`。`--codex-cmd` 是管道接入模式，原生交互窗口使用 `--launch-codex`。单独阅读已有项目不需要这两个参数。
 
 ## `codex-follow` 命令
 
@@ -202,7 +233,7 @@ python -B scripts/verify_assistant.py --assistant claude
 python -B scripts/verify_audit_ai.py --assistant claude --output ../../.agent-explain-audit/ai-verification.json
 ```
 
-第一条不调用真实 AI；后两条为自愿的真实连接检查。[完整验收记录](../../VERIFICATION.md)。macOS 暂无实机，提供 CI 矩阵但尚未运行云端 CI。
+第一条不调用真实 AI；后两条为自愿的真实连接检查。[完整验收记录](../../VERIFICATION.md)。云端 Windows/macOS 矩阵已实际运行，结果见 [GitHub Actions](https://github.com/jazoe-1/lan-ai-bridge/actions)；macOS 原生桌面交互仍待设备验证。
 
 只读已保存的本机记录，不读取未落盘 token、其他用户或仅云端的对话。格式变化可能需更新解码器，也可用 --conversation-file 提供导出。纯文本 stdout 命令过滤为启发式，原生结构化过滤更可靠。
 

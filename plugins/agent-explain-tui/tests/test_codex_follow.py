@@ -78,7 +78,7 @@ class CodexFollowTests(unittest.TestCase):
             result = LaunchResult([sys.executable], "wt", "test", detached=True)
             with patch.object(codex_follow, "launch_codex", return_value=result) as launch, patch.object(codex_follow.subprocess, "Popen") as popen:
                 self.assertEqual(codex_follow.main(["--model", "gpt"], env=env, cwd=root), 0)
-            launch.assert_called_once_with(sys.executable, ["--model", "gpt"], root.resolve(), mode="auto", title="Codex")
+            launch.assert_called_once_with(str(Path(sys.executable).resolve()), ["--model", "gpt"], root.resolve(), mode="auto", title="Codex")
             popen.assert_not_called()
 
     def test_active_guard_runs_codex_directly_without_a_sidecar(self):
@@ -90,7 +90,7 @@ class CodexFollowTests(unittest.TestCase):
                 result = codex_follow.main(["--version"], env=env, cwd=root)
             self.assertEqual(result, 7)
             run.assert_called_once()
-            self.assertEqual(run.call_args.args[0], [sys.executable, "--version"])
+            self.assertEqual(run.call_args.args[0], [str(Path(sys.executable).resolve()), "--version"])
 
 
 if __name__ == "__main__":

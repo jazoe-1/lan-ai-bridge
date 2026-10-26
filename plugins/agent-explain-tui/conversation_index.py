@@ -33,6 +33,7 @@ class Conversation:
     project_hint: str = ""
     modified: float = 0
     branch: str = ""
+    activity: str = "unknown"
 
     @property
     def message_count(self) -> int:
@@ -59,6 +60,16 @@ def _text(value: Any) -> str:
 
 def _path_key(value: str | Path) -> str:
     text = str(value)
+    # Native metadata may use /var while macOS resolves the project to
+    # /private/var, or Windows may write an 8.3 TEMP path. Resolve existing
+    # local absolute paths before comparing; foreign/nonexistent paths retain
+    # their lexical semantics (including Windows paths inspected on macOS).
+    local = Path(text).expanduser()
+    try:
+        if local.is_absolute() and local.exists():
+            text = str(local.resolve())
+    except OSError:
+        pass
     if ntpath.splitdrive(text)[0] or "\\" in text:
         return ntpath.normcase(ntpath.normpath(text)).replace("\\", "/").rstrip("/")
     return posixpath.normpath(text).rstrip("/") or "/"
@@ -82,6 +93,8 @@ class TranscriptDecoder:
         self.project_hint = ""
         self.project_paths: set[str] = set()
         self.branch = ""
+        self.activity = "unknown"
+        self._active_turn = ""
         self.events: list[Event] = []
         # Codex may persist the same message in response_item, event_msg and
         # item_completed. Match the nth occurrence across families so repeating
@@ -105,6 +118,17 @@ class TranscriptDecoder:
                     if isinstance(root, str):
                         self.project_paths.add(root)
         kind = str(row.get("type", ""))
+        if kind == "event_msg":
+            subtype = payload.get("type")
+            turn = str(payload.get("root_turn_id") or payload.get("turn_id") or "")
+            if subtype == "task_started":
+                self.activity, self._active_turn = "working", turn
+            elif subtype in {"task_complete", "turn_aborted"}:
+                # A late completion for an older turn must not make a newer
+                # turn appear finished. This is saved-log state, not a process
+                # liveness probe: a crashed CLI can leave a working record.
+                if not turn or not self._active_turn or turn == self._active_turn:
+                    self.activity = "completed" if subtype == "task_complete" else "interrupted"
         if kind == "session_meta":
             self.agent = "codex"
             self.session_id = str(payload.get("session_id") or payload.get("id") or self.session_id)
@@ -188,7 +212,7 @@ class TranscriptDecoder:
         agent = self.agent
         if agent == "session" and agents:
             agent = next(iter(agents)) if len(agents) == 1 else "multi-agent"
-        return Conversation(self.path, agent, title[:100], events, self.session_id, self.project_hint, modified, self.branch)
+        return Conversation(self.path, agent, title[:100], events, self.session_id, self.project_hint, modified, self.branch, self.activity)
 
 
 class TranscriptFile:
@@ -357,7 +381,7 @@ class ConversationMonitor:
                 if relevant and cursor.history_skipped:
                     cursor = self._files[path] = TranscriptFile(path)
                     updated = cursor.update()
-                if relevant and cursor.decoder.events:
+                if relevant and (cursor.decoder.events or cursor.decoder.activity != "unknown"):
                     if updated:
                         changed = True
                     found.append(cursor.decoder.conversation(path.stat().st_mtime))

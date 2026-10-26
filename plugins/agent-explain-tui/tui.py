@@ -328,11 +328,12 @@ def render(store: SessionStore, chat: Chat, selected_agent: str | None, scroll: 
         coverage = audit.coverage()
         ai_progress = f"{semantic['validated']}/{semantic['total']}" if semantic else "OFF"
         print(fit_cell(f"PROJECT read {coverage['read']}/{coverage['eligible']} | source {coverage['source_read']}/{coverage['source_files']} | duplicate groups {len(audit.duplicates)} | AI chunks {ai_progress} | gaps {coverage['gaps']}", width - 1))
+    print(fit_cell(f"READ-ONLY WATCH | {project_root}", width - 1))
     print("-" * (width - 1))
     left_width = max(12, width // 2 - 2)
     right_width = max(12, width - left_width - 4)
     rows = visible
-    budget = max(1, height - (7 if audit is not None else 6))
+    budget = max(1, height - (8 if audit is not None else 7))
     left: list[str] = []
     for event in rows:
         color = "93" if event.phase == "preparation" else "92" if event.phase == "result" else "95"
@@ -388,10 +389,11 @@ def render(store: SessionStore, chat: Chat, selected_agent: str | None, scroll: 
             marker = ">" if index == selected_conversation else " "
             path_text = str(conversation.path)
             right.extend(wrap(f"{marker} [{index + 1}] {conversation.agent} | {conversation.message_count} messages | {conversation.title}", right_width))
+            right.extend(wrap(f"    saved turn: {conversation.activity} | updated: {datetime.fromtimestamp(conversation.modified).strftime('%m-%d %H:%M:%S')}", right_width))
             right.extend(wrap(f"    source: {path_text}", right_width))
         if selected_conversation is not None and selected_conversation < len(conversations):
             selected = conversations[selected_conversation]
-            right += ["", f"Selected: {selected.path}", "Use [ / ] to switch conversations."]
+            right += ["", f"Selected: {selected.path}", "Use [ / ] to switch conversations.", "Turn state comes from saved logs; it does not prove CLI process liveness."]
     elif knowledge_enabled:
         right.append("\x1b[1;33mKNOWLEDGE CARD / WHY\x1b[0m")
         if visible:
@@ -455,6 +457,7 @@ def ask_line(prompt: str) -> str:
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("project", nargs="?", help="project directory to read independently (default: current directory)")
     parser.add_argument("--log", action="append", default=[], help="JSONL session log; can be repeated")
     parser.add_argument("--codex-cmd", help="start a live Codex command and stream its output")
     parser.add_argument("--launch-codex", "--start-codex", action="store_true", help="open Codex in its own native terminal, then follow its saved project session")
@@ -469,23 +472,29 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--assistant-executable", help="explicit Codex/Claude executable for the independent AI")
     parser.add_argument("--assistant-timeout", type=float, default=120, help="independent AI timeout in seconds")
     parser.add_argument("--chat-file", help="independent explanation history (default: inside the project root)")
-    parser.add_argument("--project-root", default=os.getcwd(), help="project root shown by the tree and architecture views")
+    parser.add_argument("--project-root", help="project root shown by the tree and architecture views; alternative to the positional project directory")
+    parser.add_argument("--view", choices=["live", "tree", "architecture", "files", "redundancy", "conversations", "chat"], default="live", help="initial standalone reader view")
     parser.add_argument("--conversation-root", action="append", default=[], help="directory containing Codex/Claude transcripts; can be repeated")
     parser.add_argument("--conversation-file", action="append", default=[], help="explicit transcript file; can be repeated")
     parser.add_argument("--codex-home", help="Codex data directory; default: CODEX_HOME or ~/.codex")
     parser.add_argument("--claude-home", help="Claude data directory; default: CLAUDE_CONFIG_DIR or ~/.claude")
     parser.add_argument("--no-auto-discover", action="store_true", help="only scan the project and explicitly supplied sources")
     parser.add_argument("--poll-interval", type=float, default=0.5, help="existing-session polling interval in seconds")
+    parser.add_argument("--file-poll-interval", type=float, default=3, help="project source refresh interval in seconds (default: 3)")
     parser.add_argument("--list-sessions", action="store_true", help="print detected conversations as JSON and exit")
     parser.add_argument("--audit-ai", action="store_true", help="automatically explain every readable file chunk using the independent AI; uses model quota")
     parser.add_argument("--audit-output", help="audit report/cache directory; default PROJECT/.agent-explain-audit")
     parser.add_argument("--max-file-bytes", type=int, default=2 * 1024 * 1024, help="per-file audit read limit; oversized files remain visible gaps")
     args = parser.parse_args(argv)
-    project_root = Path(args.project_root).expanduser().resolve()
+    project_root = Path(args.project_root or args.project or os.getcwd()).expanduser().resolve()
+    if args.project and args.project_root and Path(args.project).expanduser().resolve() != project_root:
+        parser.error("project and --project-root must refer to the same directory")
     if not project_root.is_dir():
         parser.error("--project-root must be an existing directory")
     if args.poll_interval < 0.1:
         parser.error("--poll-interval must be at least 0.1 seconds")
+    if args.file_poll_interval < 0.1:
+        parser.error("--file-poll-interval must be at least 0.1 seconds")
     if args.assistant_timeout <= 0:
         parser.error("--assistant-timeout must be positive")
     if args.max_file_bytes <= 0:
@@ -505,12 +514,13 @@ def main(argv: list[str] | None = None) -> int:
     monitor.poll()
     conversations = monitor.snapshot()
     if args.list_sessions:
-        print(json.dumps([{"path": str(c.path), "agent": c.agent, "session_id": c.session_id, "messages": c.message_count, "project": c.project_hint, "branch": c.branch} for c in conversations], ensure_ascii=False, indent=2))
+        print(json.dumps([{"path": str(c.path), "agent": c.agent, "session_id": c.session_id, "messages": c.message_count, "project": c.project_hint, "branch": c.branch, "saved_turn": c.activity} for c in conversations], ensure_ascii=False, indent=2))
+        chat.close()
         return 0
     audit_output = Path(args.audit_output).resolve() if args.audit_output else project_root / ".agent-explain-audit"
     if audit_output == project_root:
         parser.error("--audit-output must be a separate report directory")
-    source_monitor = ProjectAuditMonitor(project_root, max_bytes=args.max_file_bytes, excluded_paths=[chat_path, audit_output])
+    source_monitor = ProjectAuditMonitor(project_root, interval=args.file_poll_interval, max_bytes=args.max_file_bytes, excluded_paths=[chat_path, audit_output])
     source_monitor.start()
     semantic_worker = None
     if chat.backend_name != "local" or (audit_output / "ai-ledger.json").is_file():
@@ -540,7 +550,7 @@ def main(argv: list[str] | None = None) -> int:
     selected_agent: str | None = None
     selected_path = conversations[0].path if conversations else None
     scroll = 0
-    view_mode = "live"
+    view_mode = args.view
     knowledge_enabled = True
     view_modes = ["live", "tree", "architecture", "files", "redundancy", "conversations", "chat"]
     last_frame = None

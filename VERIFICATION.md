@@ -1,14 +1,14 @@
 ﻿# 验收记录
 
-Date: 2026-10-11. Environment: Windows, Python 3.12. Session and project exploration are read-only.
+Date: 2026-10-25. Environment: Windows, Python 3.12. Session and project exploration are read-only.
 
 ## 自动化回归
 
 | 测试集 | 发现 | 通过 | 跳过 | 失败 |
 | --- | ---: | ---: | ---: | ---: |
 | LAN File Bridge | 15 | 14 | 1 | 0 |
-| Agent Explain TUI | 71 | 69 | 2 | 0 |
-| 合计 | 86 | 83 | 3 | 0 |
+| Agent Explain TUI | 76 | 74 | 2 | 0 |
+| 合计 | 91 | 88 | 3 | 0 |
 
 Skip notes: one symlink case is skipped on this Windows account; POSIX terminal paste runs on macOS/POSIX; native terminal launch is a manual integration check and does not open user windows in unit tests.
 
@@ -26,9 +26,20 @@ python -B -m unittest discover -s plugins/agent-explain-tui/tests -v
 ## `codex-follow` 回归
 
 The cross-platform entry point covers argument forwarding, one shared sidecar per project, separate state for different projects, recursion protection, stale-state cleanup, and safe Windows process liveness checks. The original `codex` command is not replaced; a failed sidecar startup falls back to Codex directly.
-## ? Codex ??????
+## 独立阅读运行中的项目
 
-?? `codex_launcher.py`?????????????????????????????`--launch-codex` ?????? Codex ??????????????????????? Codex?Windows Terminal??? Windows ???? macOS Terminal ?????????????????????????????????
+新增 `agent-explain` / `agent-explain.cmd` 直接入口，项目路径可作为位置参数传入；无需安装 Codex/Claude 即可只读查看源码与已有会话。
+
+- 启动入口测试清空 PATH，只提供 Python，验证带空格项目路径、历史加载、工作中状态以及会话文件摘要未改变。
+- 独立写入进程在阅读器已启动后修改入口依赖、删除旧模块、创建新模块，并持续向原生格式 JSONL 写入消息。TUI 未接收任何刷新按键，自动显示新消息、新文件关系及最终完成状态；无关项目被过滤，未创建项目报告或独立聊天文件。
+- 验证目录 junction/symlink 别名与实际项目路径归一化；修复 GitHub runner 上 Windows 短路径及 macOS `/var` / `/private/var` 导致会话漏配的问题。
+- 检查本项目正在运行的真实 Codex 会话，只输出状态和条数：观察到 `working`，可读消息由 51 增至 52，未复制用户正文到测试或报告。
+- 会话状态只表示最后保存的轮次状态；不把 `working` 当作 CLI 进程存活证明，也不声称能读取未落盘 token。
+
+## 原生 Codex 同时启动
+
+`codex_launcher.py` 支持同时启动原生 Codex 窗口并跟随会话。Windows Terminal、独立 Windows 控制台和 macOS Terminal 的真实交互窗口仍属手动集成检查；自动化单元测试不会打开用户窗口。
+
 ## 真实连接和界面
 
 - 当前项目已有原生 Codex 会话已直接接入；原终端继续运行，新保存的准备/结果进入侧栏。
@@ -51,7 +62,7 @@ python -B plugins/agent-explain-tui/scripts/verify_audit_ai.py --assistant claud
 
 ## 待设备验证
 
-macOS 实机和真实 Windows↔Mac LAN 未完成。已提供 `.github/workflows/test.yml` 的 Windows/macOS × Python 3.12/3.13 矩阵；未发布仓库、未运行 GitHub 云端 CI，不宣称其结果通过。
+macOS 桌面交互和真实 Windows↔Mac LAN 未完成。本项目已发布到私有 GitHub 仓库，`.github/workflows/test.yml` 的 Windows/macOS × Python 3.12/3.13 矩阵已实际运行。首次失败暴露项目路径别名匹配及 Python 可执行文件 symlink 的断言问题；本次已修正，最新结果以 [GitHub Actions](https://github.com/jazoe-1/lan-ai-bridge/actions) 为准。云端自动化结果不能替代原生桌面交互和真实双机 LAN 测试。
 
 设备就绪后的步骤：
 

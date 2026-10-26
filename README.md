@@ -9,6 +9,14 @@
 
 ## 已有会话直接接入
 
+插件可以独立运行，读取正在被 Codex 修改的项目和相关历史／实时会话。无需从插件启动 Codex：
+
+```powershell
+& "F:\AI\newP\plugins\agent-explain-tui\bin\agent-explain.cmd" "F:\AI\newP"
+```
+
+macOS 使用 `python3 /path/to/newP/plugins/agent-explain-tui/tui.py /Users/you/work/project`。项目文件和会话分别在后台更新，文件增删改后会重新生成关系图；同项目多会话可用 `o`、`[` / `]` 查看。`--view files` / `--view conversations` 选择初始页面。默认只读阅读无需 AI 登录，真实独立追问用 `--assistant codex/claude`。详见[独立运行说明](plugins/agent-explain-tui/README.md#单独运行读取正在开发的项目)。
+
 保持原来的 Codex/Claude 窗口运行，在第二个终端执行：
 
 ```powershell
@@ -37,7 +45,7 @@ wt -w 0 split-pane -H --title "项目阅读与解释" python F:\AI\newP\plugins\
 
 **[真实终端与两份项目地图截图](plugins/agent-explain-tui/screenshots/README.md)**：终端来自实际运行窗口，会话为标注的演示数据；离线地图经实际浏览器渲染与交互检查，包含真实 Claude 验证的功能重叠演示。
 
-?? Codex ?????????? `python plugins/agent-explain-tui/tui.py --project-root F:\AI\newP --launch-codex`?Windows ??? Windows Terminal ???????????macOS ??? Terminal.app ?????????? Codex ??????`q` ???????? Codex ?????
+也可一次启动 Codex 和侧栏：`python plugins/agent-explain-tui/tui.py --project-root F:\AI\newP --launch-codex`。`q` 仅退出侧栏，原生 Codex 继续运行。
 ## `codex-follow` 多项目入口
 
 `plugins/agent-explain-tui/bin` contains Windows `codex-follow.cmd` and macOS/Linux `codex-follow`. Add that directory to PATH. The first call in a project starts its follow TUI and native Codex; later calls in the same project reuse the TUI and open another Codex page. Different project paths have independent follow state. The original `codex` command is unchanged.
@@ -84,11 +92,11 @@ python F:\AI\newP\plugins\lan-file-bridge\client.py --url http://192.168.1.20:87
 | 固定 AI 分段清单、引用核验、跨批脚本组合比较 | 已实现；拒绝遗漏和虚构引用，真实不同实现的功能重叠验证 |
 | 真实终端及离线图截图 | 已捕获；Windows，演示数据与明确标注的代码快照 |
 | Windows 回归测试 | 详见验收记录 |
-| macOS 实机、真实 Windows↔Mac LAN | 待设备实测；提供同一套程序和 CI 矩阵，云端 CI 尚未执行 |
+| macOS 桌面交互、真实 Windows↔Mac LAN | 待设备实测；云端 Windows/macOS 矩阵结果见 GitHub Actions |
 
 ```powershell
 python -B -m unittest discover -s plugins/lan-file-bridge/tests -v
 python -B -m unittest discover -s plugins/agent-explain-tui/tests -v
 ```
 
-[验收记录与复测步骤](VERIFICATION.md)区分自动化、真实 AI 调用和设备限制。`.github/workflows/test.yml` 提供 Windows/macOS × Python 3.12/3.13 矩阵；本目录尚未发布为 GitHub 仓库。
+[验收记录与复测步骤](VERIFICATION.md)区分自动化、真实 AI 调用和设备限制。`.github/workflows/test.yml` 提供 Windows/macOS × Python 3.12/3.13 矩阵，最新结果见 [GitHub Actions](https://github.com/jazoe-1/lan-ai-bridge/actions)。
