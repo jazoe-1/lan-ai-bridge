@@ -30,6 +30,15 @@ def message(text, phase="commentary"):
 
 
 class WebReaderTests(unittest.TestCase):
+    def test_loopback_server_startup_does_not_require_reverse_dns(self):
+        with patch("http.server.socket.getfqdn", side_effect=AssertionError("loopback startup must not depend on DNS")):
+            server = LocalServer(self.reader)
+        try:
+            self.assertEqual(server.server_name, "127.0.0.1")
+            self.assertGreater(server.server_port, 0)
+        finally:
+            server.server_close()
+
     def test_mindmap_expands_one_level_and_keeps_all_pages(self):
         folder = self.root / "scripts"
         folder.mkdir()
@@ -58,7 +67,8 @@ class WebReaderTests(unittest.TestCase):
             urls = []
             for process in processes:
                 line = process.stdout.readline()
-                self.assertIn("http://127.0.0.1:", line)
+                error = process.stderr.read() if not line and process.poll() is not None else ""
+                self.assertIn("http://127.0.0.1:", line, f"reader startup failed: {error}")
                 urls.append("http://127.0.0.1:"+line.split("http://127.0.0.1:", 1)[1].strip())
             self.assertEqual(urls[0], urls[1])
             parsed = urllib.parse.urlsplit(urls[0])

@@ -16,6 +16,7 @@ import webbrowser
 from collections import Counter, defaultdict
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path, PurePosixPath
+from socketserver import TCPServer
 
 from ai_chat import AssistantRunner
 from audit_ai import SemanticAudit
@@ -336,6 +337,14 @@ class Reader:
 
 class LocalServer(ThreadingHTTPServer):
     daemon_threads = True
+
+    def server_bind(self):
+        # HTTPServer normally resolves the host's FQDN here. This service only
+        # accepts the loopback literal; reverse DNS adds no information and can
+        # block startup on machines with slow or unavailable DNS.
+        TCPServer.server_bind(self)
+        self.server_name, self.server_port = self.server_address[:2]
+
     def __init__(self, reader, port=0, token=None):
         self.reader, self.token = reader, token or secrets.token_urlsafe(32)
         super().__init__(("127.0.0.1", port), Handler)
@@ -505,7 +514,8 @@ def main(argv=None):
         return reuse(url)
     lease = ProjectLease(marker.with_suffix(".lock"))
     if not lease.acquire():
-        for _ in range(30):
+        deadline = time.monotonic()+30
+        while time.monotonic() < deadline:
             time.sleep(.1)
             url = existing_reader(marker, root)
             if url:

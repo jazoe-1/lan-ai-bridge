@@ -7,8 +7,8 @@ Date: 2026-10-26. Environment: Windows, Python 3.12. Session and project explora
 | 测试集 | 发现 | 通过 | 跳过 | 失败 |
 | --- | ---: | ---: | ---: | ---: |
 | LAN File Bridge | 15 | 14 | 1 | 0 |
-| Agent Explain（含网页） | 91 | 89 | 2 | 0 |
-| 合计 | 106 | 103 | 3 | 0 |
+| Agent Explain（含网页） | 92 | 90 | 2 | 0 |
+| 合计 | 107 | 104 | 3 | 0 |
 
 Skip notes: one symlink case is skipped on this Windows account; POSIX terminal paste runs on macOS/POSIX; native terminal launch is a manual integration check and does not open user windows in unit tests.
 
@@ -34,6 +34,8 @@ The cross-platform entry point covers argument forwarding, one shared sidecar pe
 新增真实 HTTP 测试覆盖：本机访问标识、Host/Origin、私密配置不返回内容、路径越界拒绝、分页、源文件/会话实时更新、旧消息定点追问、独立历史落盘、同项目并发启动复用、19 个脚本分页不遗漏以及服务发现不跟随重定向。隔离的 headless Edge 实际执行页面切换、两种思维导图、分支展开、缩放、指针拖动、相似候选标记、文件侧栏、19 项翻组、实时更新后保留选中与缩放、消息追加、追问、解释开关和 390px 布局；用户/项目文本包含 HTML 标签时只显示文字，不执行脚本。生成八张实际网页截图，合成数据与私人项目截图分开保存。
 
 上一轮跨平台 CI 暴露两项竞争：macOS 并发启动可能误把尚未写完的 JSON 当成失效锁，现改为由操作系统持有的项目锁；Windows 的增量日志测试可能在读取器建立游标前追加，现用明确的 ready 事件同步。均保留原始失败记录，通过同一回归集检查修复。
+
+再次运行时，macOS 并发启动检查暴露了原有三秒等待过短的问题。服务改用不查询反向 DNS 的 loopback 绑定，复用入口按三十秒截止时间等待 HTTP 就绪，并补充启动失败的 stderr 诊断。新增测试把 `socket.getfqdn` 设为失败，验证本机阅读器仍能启动。
 
 Lapwing 已打开真实网页，原终端阅读器已关闭，主 Codex 不变。真实网页独立 Codex 追问已返回 201 字中文解释。第一次连通测试因测试脚本的 PowerShell 文本编码导致问题变成问号，修正为 UTF-8 脚本后通过；该失败不算有效解释结果。真实项目截图与独立追问测试数据仅保存在本机 `.git/lapwing-web`，不会随本仓库提交。
 ## 独立阅读运行中的项目
