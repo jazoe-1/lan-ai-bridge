@@ -243,7 +243,7 @@ def scan_project(root: str | Path, max_bytes: int = 2 * 1024 * 1024, progress=No
     base = Path(root).expanduser().resolve()
     audit = Audit(str(base))
     started = time.monotonic()
-    exclusions = {Path(path).absolute() for path in excluded_paths}
+    exclusions = {Path(path).expanduser().resolve() for path in excluded_paths}
     previous = {file.path: file for file in previous_files if file.status == 'read'}
     if not base.is_dir():
         audit.errors.append(f"项目目录不存在：{base}")
