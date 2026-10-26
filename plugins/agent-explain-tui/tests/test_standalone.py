@@ -6,6 +6,7 @@ import os
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import unittest
 from pathlib import Path
@@ -13,6 +14,7 @@ from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).parents[1]))
 from conversation_index import ConversationMonitor, TranscriptDecoder
+from project_audit import Audit, FileRecord, ProjectAuditMonitor, scan_project
 from tui import main, render as real_render
 
 
@@ -34,6 +36,97 @@ def write_rows(path, rows):
 
 
 class StandaloneTests(unittest.TestCase):
+    def test_large_model_resource_is_inventory_only_and_not_a_source_gap(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            model = root / "weights.safetensors"
+            model.write_bytes(b"binary weights" * 20)
+            with patch("pathlib.Path.open", side_effect=AssertionError("binary resource contents must not be read")):
+                audit = scan_project(root, max_bytes=10)
+            self.assertEqual(audit.files[0].status, "binary")
+            self.assertEqual(audit.files[0].size, model.stat().st_size)
+            self.assertEqual(audit.files[0].text, "")
+            self.assertEqual(audit.coverage()["gaps"], 0)
+
+    def test_first_inventory_is_visible_before_a_large_scan_finishes(self):
+        started, finish = threading.Event(), threading.Event()
+        def scan(root, max_bytes, progress, *args):
+            audit = Audit(str(root), files=[FileRecord("first.py", "source", status="read")])
+            progress(audit, "first.py")
+            audit.files.append(FileRecord("second.py", "source", status="read"))
+            started.set()
+            finish.wait(3)
+            audit.complete = True
+            return audit
+        with tempfile.TemporaryDirectory() as folder, patch("project_audit.scan_project", side_effect=scan):
+            monitor = ProjectAuditMonitor(Path(folder), interval=10)
+            monitor.start()
+            try:
+                self.assertTrue(started.wait(2))
+                snapshot = monitor.snapshot()
+                self.assertFalse(snapshot.complete)
+                self.assertEqual([item.path for item in snapshot.files], ["first.py"])
+                finish.set()
+                end = time.monotonic() + 2
+                while not monitor.snapshot().complete and time.monotonic() < end:
+                    time.sleep(.01)
+                self.assertTrue(monitor.snapshot().complete)
+                self.assertEqual(len(monitor.snapshot().files), 2)
+            finally:
+                finish.set()
+                monitor.stop()
+
+    def test_named_virtualenv_and_environment_file_are_not_read_as_source(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            venv = root / ".venv-smoke"
+            venv.mkdir()
+            (venv / "pyvenv.cfg").write_text("home = python\n", encoding="utf-8")
+            (venv / "vendor.py").write_text("SHOULD_NOT_READ = True\n", encoding="utf-8")
+            (root / "lapwing.local.env").write_text("PRIVATE_TOKEN=local-only\n", encoding="utf-8")
+            audit = scan_project(root)
+            self.assertEqual(next(item for item in audit.files if item.path == ".venv-smoke/").status, "excluded")
+            sensitive = next(item for item in audit.files if item.path == "lapwing.local.env")
+            self.assertEqual(sensitive.status, "sensitive")
+            self.assertEqual(sensitive.text, "")
+            self.assertFalse(any(item.path.endswith("vendor.py") for item in audit.files))
+
+    def test_dataset_exclusion_stays_visible_in_source_ledger(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            data = root / "data" / "external"
+            data.mkdir(parents=True)
+            (data / "large.csv").write_text("dataset values", encoding="utf-8")
+            (root / "main.py").write_text("VALUE = 1\n", encoding="utf-8")
+            audit = scan_project(root, excluded_paths=[data])
+            self.assertTrue(audit.complete)
+            record = next(item for item in audit.files if item.path == "data/external/")
+            self.assertEqual(record.status, "excluded")
+            self.assertFalse(any(item.path.endswith("large.csv") for item in audit.files))
+            self.assertEqual(audit.coverage()["excluded_directories"], 1)
+            self.assertEqual(audit.coverage()["source_read"], 1)
+
+    def test_model_vocabulary_is_not_a_readable_conversation(self):
+        decoder = TranscriptDecoder(Path("vocab.json"))
+        decoder.feed({"phase": 7, "text": 11, "agent": 8092, "session_id": 70515, "role": 16})
+        self.assertEqual(decoder.events, [])
+
+    def test_native_only_skips_project_data_but_keeps_explicit_exports(self):
+        with tempfile.TemporaryDirectory() as folder:
+            base = Path(folder)
+            root, codex = base / "project", base / "codex"
+            root.mkdir()
+            data = root / "metrics.jsonl"
+            write_rows(data, [{"metric": 123}])
+            export = root / "old-chat.jsonl"
+            write_rows(export, [{"role": "assistant", "content": "Explicit project export"}])
+            write_rows(codex / "sessions" / "native.jsonl", [meta(root), event("task_started"), message("Live native session")])
+            monitor = ConversationMonitor(root, explicit_files=[export], include_project=False, codex_home=codex, claude_home=base / "claude")
+            monitor.poll()
+            self.assertEqual(len(monitor.snapshot()), 2)
+            self.assertNotIn(data.resolve(), monitor._files)
+            self.assertEqual({c.events[0].text for c in monitor.snapshot()}, {"Explicit project export", "Live native session"})
+
     def test_project_alias_matches_native_session_metadata(self):
         with tempfile.TemporaryDirectory() as folder:
             base = Path(folder)

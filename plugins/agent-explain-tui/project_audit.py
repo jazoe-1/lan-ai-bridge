@@ -24,6 +24,7 @@ from pathlib import Path, PurePosixPath
 EXCLUDED_DIRS = {".git", ".hg", ".svn", "node_modules", ".venv", "venv", "__pycache__", ".pytest_cache", ".mypy_cache", "dist", "build", ".agent-explain-audit"}
 SOURCE_EXTS = {".py", ".pyw", ".js", ".ts", ".jsx", ".tsx", ".mjs", ".cjs", ".vue", ".svelte", ".go", ".rs", ".java", ".kt", ".swift", ".c", ".h", ".cpp", ".hpp", ".cs", ".rb", ".php", ".sh", ".bash", ".zsh", ".ps1", ".psm1", ".bat", ".cmd", ".sql"}
 TEXT_EXTS = SOURCE_EXTS | {".md", ".txt", ".json", ".jsonl", ".ndjson", ".yaml", ".yml", ".toml", ".ini", ".cfg", ".conf", ".html", ".css", ".svg", ".xml", ".csv", ".lock"}
+BINARY_EXTS = {".png", ".jpg", ".jpeg", ".gif", ".webp", ".ico", ".bmp", ".wav", ".mp3", ".ogg", ".flac", ".mp4", ".mov", ".avi", ".zip", ".7z", ".gz", ".exe", ".dll", ".so", ".dylib", ".pdb", ".pyc", ".pt", ".pth", ".onnx", ".safetensors", ".bin", ".npz", ".npy"}
 SENSITIVE_NAMES = {".env", "credentials.json", "id_rsa", "id_ed25519", ".agent-explain-chat.jsonl"}
 
 
@@ -265,8 +266,10 @@ def scan_project(root: str | Path, max_bytes: int = 2 * 1024 * 1024, progress=No
                     audit.files.append(FileRecord(relative, "resource", status="linked", reason="链接/reparse point 未展开，避免越界及循环"))
                     continue
                 if path.is_dir():
-                    if path.name in EXCLUDED_DIRS or path.absolute() in exclusions:
-                        audit.files.append(FileRecord(relative + "/", "directory", status="excluded", reason="生成物/依赖/报告目录未展开；内部文件数未知"))
+                    virtualenv = (path / "pyvenv.cfg").is_file()
+                    if path.name in EXCLUDED_DIRS or path.absolute() in exclusions or virtualenv:
+                        reason = "显式排除目录未展开；内部文件数未知" if path.absolute() in exclusions else "Python 虚拟环境未展开；内部文件数未知" if virtualenv else "生成物/依赖/报告目录未展开；内部文件数未知"
+                        audit.files.append(FileRecord(relative + "/", "directory", status="excluded", reason=reason))
                     else:
                         audit.files.append(FileRecord(relative + "/", "directory", status="directory", purpose="项目目录，子文件见台账"))
                         walk(path)
@@ -276,8 +279,10 @@ def scan_project(root: str | Path, max_bytes: int = 2 * 1024 * 1024, progress=No
                 audit.files.append(record)
                 if path.absolute() in exclusions:
                     record.status, record.reason = "excluded", "显式排除的独立会话/输出文件"
-                elif path.name.lower() in SENSITIVE_NAMES or (path.name.lower().startswith(".env.") and not path.name.lower().endswith((".example", ".sample"))) or path.suffix.lower() in {".pem", ".key", ".p12", ".pfx"}:
+                elif path.name.lower() in SENSITIVE_NAMES or (path.name.lower().startswith(".env.") and not path.name.lower().endswith((".example", ".sample"))) or path.suffix.lower() in {".env", ".pem", ".key", ".p12", ".pfx"}:
                     record.status, record.reason = "sensitive", "凭据/独立对话：仅记录路径，不读取内容"
+                elif path.suffix.lower() in BINARY_EXTS:
+                    record.status, record.reason = "binary", "按二进制资源扩展名盘点，仅记录路径/大小，不读取内容"
                 elif stat.st_size > max_bytes:
                     record.status, record.reason = "too_large", f"超过读取阈值 {max_bytes} 字节；提高 --max-file-bytes 后重扫"
                 else:
@@ -625,8 +630,22 @@ class ProjectAuditMonitor:
         def work():
             while not self._stop.is_set():
                 self.status = "正在检查实际文件"
+                published = 0
                 def progress(audit, path):
+                    nonlocal published
                     self.status = f"已发现 {len(audit.files)} 项 · {path}"
+                    # Make the first inventory usable before a large project
+                    # has finished. Keep later rescans on the last full graph
+                    # until their replacement is ready, avoiding UI flicker.
+                    now = time.monotonic()
+                    if self._signature is None and now - published >= .5:
+                        partial = copy.copy(audit)
+                        partial.files, partial.errors = list(audit.files), list(audit.errors)
+                        partial.complete = False
+                        with self._lock:
+                            self._audit = partial
+                            self.version += 1
+                        published = now
                 audit = scan_project(self.root, self.max_bytes, progress, self._stop, self.excluded_paths, self.snapshot().files)
                 signature = (tuple((file.path, file.digest, file.status, file.size, file.reason) for file in audit.files), tuple(audit.errors))
                 with self._lock:

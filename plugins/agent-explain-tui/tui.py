@@ -479,8 +479,10 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--codex-home", help="Codex data directory; default: CODEX_HOME or ~/.codex")
     parser.add_argument("--claude-home", help="Claude data directory; default: CLAUDE_CONFIG_DIR or ~/.claude")
     parser.add_argument("--no-auto-discover", action="store_true", help="only scan the project and explicitly supplied sources")
+    parser.add_argument("--no-project-transcripts", action="store_true", help="read conversations from native Codex/Claude directories and explicit sources; skip scanning project data files as transcripts (project source audit still runs)")
     parser.add_argument("--poll-interval", type=float, default=0.5, help="existing-session polling interval in seconds")
     parser.add_argument("--file-poll-interval", type=float, default=3, help="project source refresh interval in seconds (default: 3)")
+    parser.add_argument("--exclude-path", action="append", default=[], help="project-relative directory/file to exclude from source reads; repeated entries remain visible as excluded ledger rows")
     parser.add_argument("--list-sessions", action="store_true", help="print detected conversations as JSON and exit")
     parser.add_argument("--audit-ai", action="store_true", help="automatically explain every readable file chunk using the independent AI; uses model quota")
     parser.add_argument("--audit-output", help="audit report/cache directory; default PROJECT/.agent-explain-audit")
@@ -499,6 +501,12 @@ def main(argv: list[str] | None = None) -> int:
         parser.error("--assistant-timeout must be positive")
     if args.max_file_bytes <= 0:
         parser.error("--max-file-bytes must be positive")
+    source_exclusions = []
+    for value in args.exclude_path:
+        excluded = (project_root / value).expanduser().resolve()
+        if excluded == project_root or not excluded.is_relative_to(project_root):
+            parser.error("--exclude-path must be inside the project and cannot exclude the project root")
+        source_exclusions.append(excluded)
     if args.audit_ai and args.assistant == "local" and not args.assistant_cmd:
         parser.error("--audit-ai requires --assistant codex/claude or --assistant-cmd")
     if args.launch_codex and args.codex_cmd:
@@ -509,6 +517,7 @@ def main(argv: list[str] | None = None) -> int:
     monitor = ConversationMonitor(
         project_root, args.conversation_root, [*args.conversation_file, *args.log],
         include_defaults=not args.no_auto_discover, codex_home=args.codex_home,
+        include_project=not args.no_project_transcripts,
         claude_home=args.claude_home, excluded_files=[chat_path],
     )
     monitor.poll()
@@ -520,7 +529,7 @@ def main(argv: list[str] | None = None) -> int:
     audit_output = Path(args.audit_output).resolve() if args.audit_output else project_root / ".agent-explain-audit"
     if audit_output == project_root:
         parser.error("--audit-output must be a separate report directory")
-    source_monitor = ProjectAuditMonitor(project_root, interval=args.file_poll_interval, max_bytes=args.max_file_bytes, excluded_paths=[chat_path, audit_output])
+    source_monitor = ProjectAuditMonitor(project_root, interval=args.file_poll_interval, max_bytes=args.max_file_bytes, excluded_paths=[chat_path, audit_output, *source_exclusions])
     source_monitor.start()
     semantic_worker = None
     if chat.backend_name != "local" or (audit_output / "ai-ledger.json").is_file():

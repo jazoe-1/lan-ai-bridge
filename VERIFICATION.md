@@ -7,8 +7,8 @@ Date: 2026-10-25. Environment: Windows, Python 3.12. Session and project explora
 | 测试集 | 发现 | 通过 | 跳过 | 失败 |
 | --- | ---: | ---: | ---: | ---: |
 | LAN File Bridge | 15 | 14 | 1 | 0 |
-| Agent Explain TUI | 76 | 74 | 2 | 0 |
-| 合计 | 91 | 88 | 3 | 0 |
+| Agent Explain TUI | 82 | 80 | 2 | 0 |
+| 合计 | 97 | 94 | 3 | 0 |
 
 Skip notes: one symlink case is skipped on this Windows account; POSIX terminal paste runs on macOS/POSIX; native terminal launch is a manual integration check and does not open user windows in unit tests.
 
@@ -39,6 +39,14 @@ The cross-platform entry point covers argument forwarding, one shared sidecar pe
 ## 原生 Codex 同时启动
 
 `codex_launcher.py` 支持同时启动原生 Codex 窗口并跟随会话。Windows Terminal、独立 Windows 控制台和 macOS Terminal 的真实交互窗口仍属手动集成检查；自动化单元测试不会打开用户窗口。
+
+## Lapwing 实际使用
+
+2026-10-25 已在 `F:\AI\lapwing` 上使用独立阅读器。对话检查定位 162 份原生记录（129 Codex、33 Claude），初次读到 6605 条可读消息，运行期间增加到 6606 条；此统计包含历史和子会话，不等于独立窗口数量。只输出计数，用户对话正文不进入本仓库。
+
+该项目含约 3.3 GB JSON/JSONL 数据。新增 `--no-project-transcripts` 后，原生对话首次加载约 4.75 秒；非对话数据继续由源码台账处理。修正词表因含 `phase`/`text` token 被误识别为事件的问题；新增显式目录排除和命名虚拟环境检测。试用排除 `data/external`、`runtime/baselines` 和 CosyVoice 的 `pretrained_models`，不宣称已读这些目录。试用状态与输出保存在本仓库 `.git/lapwing-use`，未写入 Lapwing 工程，也未上传其源码或对话。
+
+大项目首轮扫描现在每约 0.5 秒发布部分台账，保持 `inventory_complete=false`，完整依赖和重复分析完成后再替换；后续扫描保留上一份完整图以避免闪烁。常见二进制资源只盘点路径/大小，明确标注未读内容；大型模型权重不再被当作超限源码缺口。新增测试验证部分台账不被后续文件追加污染、词表排除、原生目录模式、显式目录台账、命名虚拟环境、本地 env 文件和二进制元数据读取边界。
 
 ## 真实连接和界面
 

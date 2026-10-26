@@ -139,7 +139,9 @@ class TranscriptDecoder:
         self.branch = str(row.get("gitBranch") or self.branch)
         timestamp = str(row.get("timestamp") or row.get("created_at") or "")
 
-        if "phase" in row and "text" in row:
+        if (isinstance(row.get("phase"), str)
+                and row["phase"] in {"preparation", "result", "explanation", "chat", "status", "command"}
+                and isinstance(row.get("text"), str)):
             event = Event.from_dict(row)
             event.agent = self.agent if event.agent == "session" else event.agent
             self.events.append(event)
@@ -309,9 +311,9 @@ def default_sources(codex_home: str | Path | None = None, claude_home: str | Pat
 
 class ConversationMonitor:
     """Project-scoped, read-only monitor for old and still-running sessions."""
-    def __init__(self, project_root: str | Path, conversation_roots: Iterable[str | Path] = (), explicit_files: Iterable[str | Path] = (), *, include_defaults: bool = True, codex_home: str | Path | None = None, claude_home: str | Path | None = None, max_files: int | None = None, excluded_files: Iterable[str | Path] = ()):
+    def __init__(self, project_root: str | Path, conversation_roots: Iterable[str | Path] = (), explicit_files: Iterable[str | Path] = (), *, include_defaults: bool = True, include_project: bool = True, codex_home: str | Path | None = None, claude_home: str | Path | None = None, max_files: int | None = None, excluded_files: Iterable[str | Path] = ()):
         self.project = Path(project_root).expanduser().resolve()
-        self.roots = [(self.project, True)]
+        self.roots = [(self.project, True)] if include_project else []
         self.roots.extend((Path(root).expanduser().resolve(), True) for root in conversation_roots)
         if include_defaults:
             self.roots.extend((root.resolve(), False) for root in default_sources(codex_home, claude_home))

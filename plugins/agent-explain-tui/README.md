@@ -33,6 +33,16 @@ agent-explain "F:\AI\newP" --codex-home E:\huashiGZ\.codex --list-sessions
 
 会话列表显示最近保存的轮次状态 `working` / `completed` / `interrupted` / `unknown`。这是日志中的状态，不能用来证明 CLI 进程仍存活；崩溃时可能遗留 `working`。未保存到文件的流式文字暂时不可见。阅读器只读项目和主会话，按 `q` 不会停止原来的 Codex；只有用户追问或主动导出时才保存独立历史或报告。
 
+大型项目若含模型词表、遥测或数据集，可用 `--no-project-transcripts`：只从原生 Codex/Claude 记录与显式指定来源读取对话，源码扫描仍正常运行。额外的项目内对话导出可用 `--conversation-file` 提供。
+
+`--exclude-path` 可重复传入项目内目录或文件，避免把大数据集、历史备份和模型权重当作项目源码反复读取。排除项会保留在台账中，明确标注“未展开、内部文件数未知”；不算作已读取。含 `pyvenv.cfg` 的虚拟环境也会作为依赖目录排除。
+
+首次扫描较大的项目时会逐步显示文件台账，完成前明确保持“未完成”；依赖和重复分析以完整扫描结果为准。常见图片、音视频、模型权重及二进制包仅盘点路径与大小，不读取内容。
+
+```powershell
+agent-explain "F:\AI\lapwing" --view conversations --no-project-transcripts --exclude-path data/external --exclude-path runtime/baselines --exclude-path purple/voice_system/cosyvoice_server/CosyVoice/pretrained_models
+```
+
 ## 已有会话直接接入
 
 保持原来的 Codex/Claude 终端运行，另开终端：
