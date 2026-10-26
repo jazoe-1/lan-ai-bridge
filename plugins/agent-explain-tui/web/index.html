@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="zh-CN">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>项目阅读器 · Agent Explain</title><link rel="stylesheet" href="/style.css"><script src="/app.js" defer></script></head>
+<body>
+<aside class="sidebar">
+  <a class="brand" href="#"><span class="brand-mark">阅</span><span>项目阅读器<small>AGENT EXPLAIN</small></span></a>
+  <div class="project-switch"><span class="eyebrow">正在阅读</span><strong id="project-name">连接项目中…</strong><span id="project-path" class="path-text"></span></div>
+  <nav aria-label="项目页面">
+    <button data-page="overview" class="nav-item active"><span>◉</span>工作概览</button>
+    <button data-page="conversations" class="nav-item"><span>≡</span>项目对话<span id="session-count" class="nav-count">0</span></button>
+    <button data-page="architecture" class="nav-item"><span>◇</span>架构与流程</button>
+    <button data-page="files" class="nav-item"><span>▤</span>文件与职责</button>
+    <button data-page="duplicates" class="nav-item"><span>⇄</span>重复与冗余</button>
+    <div class="nav-divider"></div>
+    <button data-page="chat" class="nav-item"><span>✧</span>独立追问</button>
+  </nav>
+  <div class="sidebar-bottom"><div class="local-note"><span class="status-dot"></span>仅在本机运行 · 主项目只读</div><button id="settings-button" class="text-button">阅读设置与解释后端</button></div>
+</aside>
+<div class="workspace">
+  <header class="topbar"><div class="breadcrumb">我的项目 <span>/</span> <strong id="breadcrumb-project">…</strong></div><div class="top-actions"><span id="connection" class="connection"><i class="status-dot"></i>连接中</span><button id="ask-button" class="button primary small">✧ 追问这一步</button></div></header>
+  <main>
+    <div class="page-heading"><div><p id="page-eyebrow" class="eyebrow">让项目重新变得清楚</p><h1 id="page-title">工作概览</h1><p id="page-subtitle" class="muted">先知道在做什么，再决定了解多少。</p></div><label class="toggle-label"><input type="checkbox" id="knowledge-toggle" checked><span>简短解释</span></label></div>
+    <div id="notice" role="status" hidden></div>
+    <div id="content"><div class="empty-state">正在连接本地阅读器…</div></div>
+  </main>
+  <footer><span id="scan-label">正在准备项目文件…</span><span>对话随保存更新 · 不接管 Codex / Claude</span></footer>
+</div>
+<dialog id="settings"><form method="dialog"><div class="dialog-title"><h2>阅读设置</h2><button class="icon-button" aria-label="关闭设置">×</button></div><p class="muted">阅读器与主对话分开运行。解释随时可关，项目与会话仍会继续更新。</p><label class="field-label" for="assistant-choice">独立解释助手</label><select id="assistant-choice"><option value="local">本地知识卡（不调用 AI）</option><option value="codex">Codex · 独立临时会话</option><option value="claude">Claude · 独立临时会话</option></select><p class="helper">选择 Codex / Claude 后，仅在你提问或开始 AI 探索时调用已登录的 CLI，使用对应额度。</p><div class="setting-section"><strong>逐段探索项目</strong><p class="helper">文件先由程序实际读取。可进一步请求 AI 分段解释并核验行号引用；完成前不会声称已理解全项目。</p><button type="button" id="analysis-button" class="button">开始 AI 分段探索 · 使用模型额度</button><p id="analysis-status" class="helper"></p></div><div class="dialog-actions"><button type="button" id="stop-button" class="button danger">停止本项目阅读器</button><button class="button primary">完成</button></div></form></dialog>
+</body></html>

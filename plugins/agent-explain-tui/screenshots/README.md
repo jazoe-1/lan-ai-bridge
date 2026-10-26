@@ -1,4 +1,26 @@
-﻿# 真实终端画面与操作演示
+# 截图来源与运行效果
+
+## 当前实时网页
+
+下方 `web-*.png` 来自**真实运行的本地 HTTP 网页**，使用明确命名的“Lapwing-界面演示”合成项目和会话，不包含用户源码或私人对话。不是设计稿，也不是离线报告；已实际验证页面切换、文件选择、新消息自动进入、独立追问、解释开关与窄屏布局。
+
+![实时网页工作概览](web-overview.png)
+
+![实时网页项目对话](web-conversations.png)
+
+![实时网页文件职责](web-files.png)
+
+![实时网页架构](web-architecture.png)
+
+![实时网页重复候选](web-duplicates.png)
+
+![实时网页独立追问](web-chat.png)
+
+`capture_web.py` 的开发截图依赖 `websocket-client`，日常运行阅读器无需该依赖。`web-capture.json` 记录真实浏览器检查；实际 Lapwing 网页截图单独保存在本机 `.git/lapwing-web/screenshots`，未上传用户内容。
+
+旧截图需按来源区分：`runtime-map-*.png` 是**导出离线 HTML 的浏览器渲染**，不会实时跟随；下方 `runtime-*.png` 是**旧终端界面运行截图，使用演示会话**；`live-view.png` 等早期四张是**绘制的布局预览**。这些都不能冒称当前 Lapwing 的实时网页。
+
+## 旧终端与离线报告（保留参考）
 
 八张终端 runtime-*.png 来自 Windows **实际运行 tui.main 的终端窗口**，会话为标注的演示数据。独立后台线程追加 Codex/Claude 事件，验证先读历史再跟随新消息；这些终端截图没有运行两个 CLI 的真实模型。另有离线地图的实际浏览器截图和真实 Claude 功能重叠验证。真实 AI 后端验证另见[验收记录](../../../VERIFICATION.md)。
 

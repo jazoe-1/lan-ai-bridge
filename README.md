@@ -1,11 +1,11 @@
-﻿# LAN AI Bridge 工具集
+# LAN AI Bridge 工具集
 
 两个独立的 Python 工具，面向 Windows 和 macOS。建议 Python 3.12+，日常运行只使用标准库。
 
 | 工具 | 功能 | 入口 |
 | --- | --- | --- |
 | [LAN File Bridge](plugins/lan-file-bridge/README.md) | 局域网授权目录浏览、分页、搜索、阅读、完整下载、MCP 接入 | server.py / mcp_remote.py / client.py |
-| [Agent Explain TUI](plugins/agent-explain-tui/README.md) | 实时阅读已有 Codex/Claude 会话、全文文件台账、两份代码地图、重复候选、短解释与独立追问 | tui.py / project_audit.py |
+| [Agent Explain](plugins/agent-explain-tui/README.md) | 本地实时网页：可读会话、目录架构、逐文件职责、重复候选、独立追问；保留终端兼容入口 | agent-explain / web_app.py |
 
 ## 已有会话直接接入
 
@@ -15,40 +15,40 @@
 & "F:\AI\newP\plugins\agent-explain-tui\bin\agent-explain.cmd" "F:\AI\newP"
 ```
 
-macOS 使用 `python3 /path/to/newP/plugins/agent-explain-tui/tui.py /Users/you/work/project`。项目文件和会话分别在后台更新，文件增删改后会重新生成关系图；同项目多会话可用 `o`、`[` / `]` 查看。`--view files` / `--view conversations` 选择初始页面。默认只读阅读无需 AI 登录，真实独立追问用 `--assistant codex/claude`。详见[独立运行说明](plugins/agent-explain-tui/README.md#单独运行读取正在开发的项目)。
+命令会打开本地实时网页。macOS 使用 `python3 /path/to/newP/plugins/agent-explain-tui/web_app.py /Users/you/work/project`。网页将工作概览、项目对话、架构、文件职责、重复候选与独立追问分开呈现；长内容折叠、文件按页读取，随项目和会话变化自动更新。
 
 保持原来的 Codex/Claude 窗口运行，在第二个终端执行：
 
 ```powershell
-python F:\AI\newP\plugins\agent-explain-tui\tui.py --project-root F:\AI\newP --assistant codex
+& "F:\AI\newP\plugins\agent-explain-tui\bin\agent-explain.cmd" "F:\AI\newP" --assistant codex
 ```
 
-独立解释 AI 也可选择 `--assistant claude`，两个后端均已实际调用验证。`--assistant local` 使用本地知识卡，不调用模型；实时阅读本身不调用模型。
+网页默认提供独立 Codex 追问，也可在页面设置切换到 Claude 或本地知识卡。只在用户提问或主动开始 AI 分段探索时调用模型；实时阅读不调用模型。主项目和主会话只读，独立历史默认保存到 `~/.agent-explain/<项目标识>`。
 
 macOS 替换安装目录和项目路径：
 
 ```bash
-python3 /path/to/newP/plugins/agent-explain-tui/tui.py --project-root /Users/you/work/project --assistant claude
+python3 /path/to/newP/plugins/agent-explain-tui/web_app.py /Users/you/work/project --assistant claude
 ```
 
-`m` 主要流程与目录用途，`f` 每个文件及调用关系，`b` 重复候选，`/` 路径筛选，`x` 导出两份图和可点击离线页面；`o` 全部会话，`[` / `]` 切换，`u` / `d` 翻阅，`c` 独立追问，`h` 回看，`k` 开关短解释，`q` 退出。已有会话无需重启、导出或手动刷新，新会话也自动发现。
+网页不需要记快捷键：点左侧页面，选择会话或文件，按需展开证据；右上角可关闭简短解释。`--view files` / `--view conversations` 可选择初始页面。网页只监听本机，不上传项目或对话。
 
-源码探索先由程序全文读取文件，再用固定清单、摘要和真实行引用核对 AI 分析；文件更改使旧分析失效。按 `a` 开始独立 AI 探索，或启动时加 `--audit-ai`。程序读取、AI 分段分析、脚本职责和跨批脚本组合比较分别计进度；有缺口不能冒称全项目完成。不会仅凭 AI 一句“看完了”计完成，也不能保证模型理解正确。
+源码探索先由程序读取实际文件，再用固定清单、摘要和真实行引用核对 AI 分析；文件更改使旧分析失效。在页面设置中可开始 AI 分段探索，或启动时加 `--audit-ai`。程序读取、AI 分段分析和脚本组合比较分别计进度，有缺口不能声称全项目完成。
 
-Windows Terminal 已有窗口可以分出侧栏：
+需要终端兼容版时：
 
 ```powershell
-wt -w 0 split-pane -H --title "项目阅读与解释" python F:\AI\newP\plugins\agent-explain-tui\tui.py --project-root F:\AI\newP --assistant codex
+agent-explain "F:\AI\newP" --terminal
 ```
 
-原来的 Codex/Claude 保持原生界面，侧栏跟随它们已保存的会话。macOS 可在第二个终端窗口或 iTerm2 分屏中运行。
+原来的 Codex/Claude 始终保留自己的原生界面，阅读器跟随已保存的消息；停止阅读器不会停止主会话。
 
-**[真实终端与两份项目地图截图](plugins/agent-explain-tui/screenshots/README.md)**：终端来自实际运行窗口，会话为标注的演示数据；离线地图经实际浏览器渲染与交互检查，包含真实 Claude 验证的功能重叠演示。
+**[截图来源与实际网页效果](plugins/agent-explain-tui/screenshots/README.md)**：新的 `web-*.png` 来自实时 HTTP 网页的实际浏览器运行，使用标注的合成数据。旧终端、离线地图和早期绘制预览分别标注，不能当作当前项目的实时网页。
 
-也可一次启动 Codex 和侧栏：`python plugins/agent-explain-tui/tui.py --project-root F:\AI\newP --launch-codex`。`q` 仅退出侧栏，原生 Codex 继续运行。
+也可一次启动 Codex 和网页：`agent-explain "F:\AI\newP" --launch-codex`。
 ## `codex-follow` 多项目入口
 
-`plugins/agent-explain-tui/bin` contains Windows `codex-follow.cmd` and macOS/Linux `codex-follow`. Add that directory to PATH. The first call in a project starts its follow TUI and native Codex; later calls in the same project reuse the TUI and open another Codex page. Different project paths have independent follow state. The original `codex` command is unchanged.
+将 `plugins/agent-explain-tui/bin` 加入 PATH 后，可直接执行 `codex-follow`：打开原生 Codex，并同时打开该项目的实时网页阅读器。同项目复用一个服务、分页查看多个会话；不同项目使用独立网页与端口。原始 `codex` 命令不被替换。
 ## 双机文件访问
 
 在有文件的 Windows 机器上运行：

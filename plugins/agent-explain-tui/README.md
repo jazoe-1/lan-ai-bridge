@@ -1,6 +1,18 @@
-﻿# Agent Explain TUI
+# Agent Explain · 实时项目阅读器
 
 实时阅读侧栏：保留 Codex/Claude 的用户消息、准备和结果，过滤工具命令与内部 reasoning/thinking。提供实际代码探索、两份项目地图、逐文件职责和调用证据、重复冗余候选、可关闭的短知识卡和独立追问。建议 Python 3.12+，Windows/macOS 使用同一套程序，无需第三方运行依赖。
+
+## 实时网页是默认入口
+
+`agent-explain "项目路径"` 现在自动打开本地实时网页，终端仅用来启动服务。网页包括：工作概览、项目对话、架构与流程、文件与职责、重复与冗余、独立追问。它不是导出的离线 HTML，也不需要额外点击刷新。
+
+先看当前准备与最近结果，长消息默认折叠。文件按页筛选，职责、入口、引用、定义和源码证据逐层展开；在旧消息旁点击“为什么这样做”，追问会带上选中位置附近的上下文。阅读旧消息时不会强制跳回底部，简短解释可以关闭。
+
+网页默认选择独立 Codex 解释，页面设置中可以切换到 Claude 或本地知识卡。没有安装 AI CLI 也能阅读；只有主动追问或开始 AI 分段探索时才调用模型，失败会明确回退为本地知识卡。独立历史与 AI 缓存默认保存在 `~/.agent-explain/<项目标识>`，不写入主会话。
+
+服务只监听 `127.0.0.1`，启动地址带本次本地访问标识。`--no-open` 可只显示完整地址，`--port` 可固定端口，`--storage` 可指定独立数据目录。关闭浏览器标签不会停止服务；在页面设置中点“停止本项目阅读器”可关闭它，主 Codex/Claude 不受影响。同项目再次执行入口会复用已运行的服务；已有服务的扫描范围保持不变，修改范围时需停止后重新启动。
+
+终端兼容入口是 `agent-explain "项目路径" --terminal`，也可以继续直接运行 `tui.py`。[网页实际截图与来源说明](screenshots/README.md)。
 
 ## 单独运行，读取正在开发的项目
 
@@ -15,7 +27,7 @@ Windows 直接运行：
 macOS 直接运行：
 
 ```bash
-python3 /path/to/newP/plugins/agent-explain-tui/tui.py /Users/you/work/project
+python3 /path/to/newP/plugins/agent-explain-tui/web_app.py /Users/you/work/project
 ```
 
 把插件的 `bin` 目录加入 PATH 后可以用 `agent-explain "项目路径"`；macOS 先执行 `chmod +x /path/to/newP/plugins/agent-explain-tui/bin/agent-explain`。不指定路径时读取当前目录，原来的 `--project-root` 参数仍可使用。
@@ -29,7 +41,7 @@ agent-explain "F:\AI\newP" --poll-interval 0.5 --file-poll-interval 1
 agent-explain "F:\AI\newP" --codex-home E:\huashiGZ\.codex --list-sessions
 ```
 
-`o` 打开全部项目会话，`[` / `]` 切换，`f` 看每个文件，`m` 看主要流程，`b` 看重复候选，`c` 独立追问，`k` 开关简短解释。追问真实 AI 时添加 `--assistant codex` 或 `--assistant claude`；默认 `local` 是本地知识卡。
+网页中点左侧页面即可切换会话、目录、文件和重复候选；右上角开启或关闭简短解释。独立助手默认 Codex，`--assistant local` 使用本地知识卡。后文的 `o`、`f`、`m` 等快捷键仅适用于终端兼容版。
 
 会话列表显示最近保存的轮次状态 `working` / `completed` / `interrupted` / `unknown`。这是日志中的状态，不能用来证明 CLI 进程仍存活；崩溃时可能遗留 `working`。未保存到文件的流式文字暂时不可见。阅读器只读项目和主会话，按 `q` 不会停止原来的 Codex；只有用户追问或主动导出时才保存独立历史或报告。
 
@@ -43,7 +55,7 @@ agent-explain "F:\AI\newP" --codex-home E:\huashiGZ\.codex --list-sessions
 agent-explain "F:\AI\lapwing" --view conversations --no-project-transcripts --exclude-path data/external --exclude-path runtime/baselines --exclude-path purple/voice_system/cosyvoice_server/CosyVoice/pretrained_models
 ```
 
-## 已有会话直接接入
+## 已有会话直接接入（终端兼容方式）
 
 保持原来的 Codex/Claude 终端运行，另开终端：
 
@@ -67,7 +79,7 @@ python tui.py --project-root F:\AI\newP --list-sessions
 
 `--list-sessions` 只列来源、ID、消息数、项目、分支，不输出正文。`--no-auto-discover` 仅扫描项目和指定来源，`--no-follow` 读一次快照，`--poll-interval` 调整检查频率。原生 JSONL 不再因 8 MB 或 200 会话默认上限丢弃；完整历史占用相应内存。
 
-## 与 Codex 同时启动
+## 与 Codex 同时启动（终端兼容方式）
 
 如果希望一次命令同时打开原生 Codex 和阅读侧栏，使用 `--launch-codex`（别名 `--start-codex`）：
 
@@ -93,7 +105,7 @@ python tui.py --project-root F:\AI\newP --launch-codex --codex-executable codex 
 
 ## `codex-follow` 命令
 
-Use one command to open native Codex together with the follow TUI. Add the `bin` directory to PATH:
+使用一个命令同时打开原生 Codex 和实时网页。把 `bin` 目录加入 PATH：
 
 ```powershell
 $env:Path = "F:\\AI\\newP\\plugins\\agent-explain-tui\\bin;$env:Path"
@@ -106,9 +118,9 @@ export PATH="/path/to/newP/plugins/agent-explain-tui/bin:$PATH"
 codex-follow
 ```
 
-The first invocation in a project directory starts that project's follow TUI and Codex. Later invocations in the same project reuse the existing TUI and open another native Codex window; the TUI discovers the new session automatically. A different project directory gets an independent TUI state, so sessions stay separated.
+第一次在项目目录执行时启动该项目的实时网页和原生 Codex。同一项目再次执行时复用阅读器，并打开新的 Codex 原生窗口；网页自动发现新增会话。不同项目各自隔离。
 
-Inside the TUI, `o` shows all conversations, `[` / `]` switches the selected page, and `v` opens the conversations view. The original `codex` command is never replaced. If Python or the TUI cannot start, the wrapper falls back to launching Codex directly. Set `CODEX_FOLLOW_CODEX` when Codex is not discoverable on PATH:
+在网页“项目对话”中选择记录即可阅读。原始 `codex` 命令不被替换。可用 `CODEX_FOLLOW_CODEX` 指定真实 Codex 可执行文件：
 
 ```powershell
 $env:CODEX_FOLLOW_CODEX = "C:\\Tools\\codex.exe"
@@ -146,7 +158,7 @@ python tui.py --assistant-cmd 'codex exec --ephemeral --json --skip-git-repo-che
 
 也可设置 AGENT_EXPLAIN_AI_CMD、--assistant-executable、--assistant-timeout。自定义命令的隔离和权限由其参数决定；不要用 resume/--continue 指向主会话。
 
-## 视图与操作
+## 终端版视图与操作
 
 | 按键 | 功能 |
 | --- | --- |

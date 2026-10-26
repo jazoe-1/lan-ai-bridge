@@ -1,0 +1,48 @@
+{
+  "records": [
+    {
+      "file": "web-overview.png",
+      "page": "overview",
+      "kind": "actual live local HTTP app in isolated browser",
+      "data": "labelled synthetic project and messages; no real AI calls"
+    },
+    {
+      "file": "web-conversations.png",
+      "page": "conversations",
+      "kind": "actual live local HTTP app in isolated browser",
+      "data": "labelled synthetic project and messages; no real AI calls"
+    },
+    {
+      "file": "web-architecture.png",
+      "page": "architecture",
+      "kind": "actual live local HTTP app in isolated browser",
+      "data": "labelled synthetic project and messages; no real AI calls"
+    },
+    {
+      "file": "web-files.png",
+      "page": "files",
+      "kind": "actual live local HTTP app in isolated browser",
+      "data": "labelled synthetic project and messages; no real AI calls"
+    },
+    {
+      "file": "web-duplicates.png",
+      "page": "duplicates",
+      "kind": "actual live local HTTP app in isolated browser",
+      "data": "labelled synthetic project and messages; no real AI calls"
+    },
+    {
+      "file": "web-chat.png",
+      "page": "chat",
+      "kind": "actual live local HTTP app in isolated browser",
+      "data": "labelled synthetic project and messages; no real AI calls"
+    },
+    {
+      "file": "web-mobile.png",
+      "page": "overview-mobile",
+      "kind": "actual responsive live web app",
+      "data": "labelled synthetic project and messages"
+    }
+  ],
+  "runtime_errors": [],
+  "checks": "navigation, file selection, live append, independent local follow-up, knowledge toggle, responsive layout"
+}

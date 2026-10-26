@@ -455,7 +455,7 @@ def ask_line(prompt: str) -> str:
     return input().strip()
 
 
-def main(argv: list[str] | None = None) -> int:
+def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("project", nargs="?", help="project directory to read independently (default: current directory)")
     parser.add_argument("--log", action="append", default=[], help="JSONL session log; can be repeated")
@@ -487,6 +487,10 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--audit-ai", action="store_true", help="automatically explain every readable file chunk using the independent AI; uses model quota")
     parser.add_argument("--audit-output", help="audit report/cache directory; default PROJECT/.agent-explain-audit")
     parser.add_argument("--max-file-bytes", type=int, default=2 * 1024 * 1024, help="per-file audit read limit; oversized files remain visible gaps")
+    return parser
+
+
+def parse_reader_options(parser: argparse.ArgumentParser, argv: list[str] | None = None):
     args = parser.parse_args(argv)
     project_root = Path(args.project_root or args.project or os.getcwd()).expanduser().resolve()
     if args.project and args.project_root and Path(args.project).expanduser().resolve() != project_root:
@@ -511,6 +515,12 @@ def main(argv: list[str] | None = None) -> int:
         parser.error("--audit-ai requires --assistant codex/claude or --assistant-cmd")
     if args.launch_codex and args.codex_cmd:
         parser.error("--launch-codex and --codex-cmd are separate modes; choose one")
+    return args, project_root, source_exclusions
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = build_parser()
+    args, project_root, source_exclusions = parse_reader_options(parser, argv)
     chat_path = Path(args.chat_file) if args.chat_file else project_root / ".agent-explain-chat.jsonl"
     chat = Chat(chat_path, args.assistant_cmd, args.assistant, args.assistant_executable, args.assistant_timeout)
     store = SessionStore()

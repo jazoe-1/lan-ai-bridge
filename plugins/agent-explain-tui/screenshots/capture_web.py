@@ -1,0 +1,198 @@
+"""Exercise the live local web app in an isolated headless development browser.
+
+Requires websocket-client for development only. Never attaches to a user browser
+profile. Default screenshots use clearly labelled synthetic project/conversations;
+--url can capture an already-running local project into a private output folder.
+"""
+from __future__ import annotations
+
+import argparse
+import base64
+import json
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+import urllib.request
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).parents[1]))
+from web_app import LocalServer, Reader
+
+
+class Browser:
+    def __init__(self, executable, profile):
+        import websocket
+        command = [executable, "--headless=new", "--disable-gpu", "--no-first-run", "--no-default-browser-check", "--user-data-dir="+str(profile), "--remote-debugging-port=0", "--remote-allow-origins=http://localhost", "--window-size=1600,1100", "about:blank"]
+        options = {"creationflags": subprocess.CREATE_NO_WINDOW} if os.name == "nt" else {}
+        self.process = subprocess.Popen(command, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, **options)
+        marker = profile / "DevToolsActivePort"
+        end = time.monotonic()+15
+        while not marker.exists() and time.monotonic() < end:
+            time.sleep(.1)
+        port = marker.read_text().splitlines()[0]
+        with urllib.request.urlopen("http://127.0.0.1:"+port+"/json", timeout=5) as response:
+            target = next(row for row in json.load(response) if row.get("type") == "page")
+        self.ws = websocket.create_connection(target["webSocketDebuggerUrl"], origin="http://localhost", timeout=15)
+        self.sequence = 0
+        self.errors = []
+        self.command("Page.enable")
+        self.command("Runtime.enable")
+
+    def command(self, method, params=None):
+        self.sequence += 1
+        self.ws.send(json.dumps({"id": self.sequence, "method": method, "params": params or {}}))
+        while True:
+            row = json.loads(self.ws.recv())
+            if row.get("method") == "Runtime.exceptionThrown":
+                self.errors.append(row["params"]["exceptionDetails"])
+            if row.get("id") == self.sequence:
+                if "error" in row:
+                    raise RuntimeError(row["error"])
+                return row.get("result", {})
+
+    def evaluate(self, expression):
+        row = self.command("Runtime.evaluate", {"expression": expression, "returnByValue": True, "awaitPromise": True})
+        if "exceptionDetails" in row:
+            raise RuntimeError(row["exceptionDetails"])
+        return row.get("result", {}).get("value")
+
+    def wait(self, expression, timeout=12):
+        end = time.monotonic()+timeout
+        while time.monotonic() < end:
+            if self.evaluate("Boolean("+expression+")"):
+                return
+            time.sleep(.1)
+        raise RuntimeError("Browser condition not met: "+expression)
+
+    def screenshot(self, destination):
+        result = self.command("Page.captureScreenshot", {"format": "png", "captureBeyondViewport": False})
+        destination.write_bytes(base64.b64decode(result["data"]))
+
+    def close(self):
+        try:
+            self.command("Browser.close")
+        except Exception:
+            pass
+        self.ws.close()
+        try:
+            self.process.wait(timeout=8)
+        except subprocess.TimeoutExpired:
+            self.process.kill()
+            self.process.wait(timeout=3)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--browser")
+    parser.add_argument("--url", help="existing local reader URL; default: isolated synthetic project")
+    parser.add_argument("--output", default=str(Path(__file__).parent))
+    args = parser.parse_args()
+    executable = args.browser or shutil.which("msedge") or shutil.which("chromium") or shutil.which("google-chrome")
+    if not executable and os.name == "nt":
+        candidate = Path(os.environ.get("ProgramFiles(x86)", "C:/Program Files (x86)")) / "Microsoft/Edge/Application/msedge.exe"
+        executable = str(candidate) if candidate.is_file() else None
+    if not executable and sys.platform == "darwin":
+        candidate = Path("/Applications/Google Chrome.app/Contents/MacOS/Google Chrome")
+        executable = str(candidate) if candidate.is_file() else None
+    if not executable:
+        parser.error("provide --browser pointing to a headless Edge/Chrome/Chromium")
+    output = Path(args.output).resolve()
+    output.mkdir(parents=True, exist_ok=True)
+    records, server, reader, browser = [], None, None, None
+    with tempfile.TemporaryDirectory(prefix="agent-web-qa-", ignore_cleanup_errors=True) as folder:
+        temporary = Path(folder)
+        try:
+            if args.url:
+                url = args.url
+            else:
+                project = temporary / "Lapwing-界面演示"
+                project.mkdir()
+                files = {
+                    "app/main.py": '"""协调会话读取与文件扫描。"""\nfrom services.file_reader import collect\nfrom adapters.codex import read_session\nif __name__ == "__main__":\n    collect(".")\n    read_session()\n',
+                    "services/file_reader.py": '"""收集目录中的文件名称，提供给项目索引。"""\nfrom pathlib import Path\ndef collect(root):\n    result = []\n    for path in Path(root).iterdir():\n        if path.is_file():\n            result.append(path.name)\n    return sorted(result)\n',
+                    "services/file_reader_legacy.py": '"""历史支线中的目录读取实现，待核对是否仍有入口。"""\nfrom pathlib import Path\ndef legacy_collect(root):\n    result = []\n    for path in Path(root).iterdir():\n        if path.is_file():\n            result.append(path.name)\n    return sorted(result)\n',
+                    "adapters/codex.py": '"""只读接入 Codex 保存的项目会话。"""\ndef read_session():\n    return []\n',
+                    "web/reader.js": '// 展示项目地图与可读对话，独立追问不进入主会话。\nexport function showProject(project) { return project.name; }\n',
+                    "tests/test_reader.py": '"""验证文件信息与会话增量更新。"""\nfrom services.file_reader import collect\ndef test_files():\n    assert callable(collect)\n',
+                    "README.md": "# 合成演示项目，非用户源码\n\n用于验证实时网页的浏览器交互。\n",
+                }
+                for name, text in files.items():
+                    file = project / name
+                    file.parent.mkdir(parents=True, exist_ok=True)
+                    file.write_text(text, encoding="utf-8")
+                codex = temporary / "codex"
+                log = codex / "sessions" / "demo.jsonl"
+                log.parent.mkdir(parents=True)
+                def message(text, phase="commentary", role="assistant"):
+                    return {"type": "response_item", "payload": {"type": "message", "role": role, "phase": phase, "content": [{"type": "output_text", "text": text}]}}
+                rows = [{"type": "session_meta", "payload": {"cwd": str(project), "id": "demo-session"}}, {"type": "event_msg", "payload": {"type": "task_started", "turn_id": "one"}},
+                        message("请让项目阅读器能独立运行，并接入正在工作的 Codex。", role="user"),
+                        message("准备核对会话来源和文件职责，保留主窗口的交互方式。阅读器会分别跟随文件变化和新保存的消息。"),
+                        message("已接通独立阅读与会话增量更新。项目文件保持只读；发现历史文件读取脚本与当前实现相似，已列为候选，尚未认定可以删除。", "final_answer"),
+                        message("下一步把架构、逐文件职责和重复证据分层展示。先让用户看懂当前进展，再按需展开代码；解释可以关闭。")]
+                log.write_text("".join(json.dumps(row, ensure_ascii=False)+"\n" for row in rows), encoding="utf-8")
+                reader = Reader(project, storage=temporary / "storage", conversation_options={"include_project": False, "codex_home": codex, "claude_home": temporary / "claude"}, source_options={"interval": .1})
+                reader.start(.05)
+                server = LocalServer(reader)
+                threading.Thread(target=server.serve_forever, daemon=True).start()
+                end = time.monotonic()+5
+                while not reader.source.snapshot().complete and time.monotonic() < end:
+                    time.sleep(.02)
+                url = server.url
+            browser = Browser(executable, temporary / "profile")
+            browser.command("Page.navigate", {"url": url})
+            browser.wait("document.querySelector('#content .stats') && document.querySelector('#connection').textContent.includes('正常')")
+            for page in ["overview", "conversations", "architecture", "files", "duplicates", "chat"]:
+                browser.evaluate(f"document.querySelector('[data-page=\"{page}\"]').click()")
+                condition = {"overview": "document.querySelector('#content .stats')", "conversations": "document.querySelector('.message')", "architecture": "document.querySelector('.module')", "files": "document.querySelector('.file-row')", "duplicates": "document.querySelector('.duplicate-card') || document.querySelector('#content .empty-state')", "chat": "document.querySelector('#chat-question')"}[page]
+                browser.wait(condition)
+                if page == "files" and not args.url:
+                    browser.evaluate("[...document.querySelectorAll('.file-row')].find(n=>n.querySelector('.file-path')?.textContent==='services/file_reader.py').click()")
+                    browser.wait("document.querySelector('.detail-header h2')?.textContent==='file_reader.py'")
+                if page == "chat" and not args.url:
+                    browser.evaluate("document.querySelector('#chat-question').value='这个脚本与历史实现相似，为什么不能直接删除？'; document.querySelector('#chat-question').dispatchEvent(new Event('input')); document.querySelector('.chat-input').requestSubmit()")
+                    browser.wait("document.querySelector('.chat-answer')")
+                time.sleep(.2)
+                screenshot = output / ("web-"+page+".png")
+                browser.screenshot(screenshot)
+                records.append({"file": screenshot.name, "page": page, "kind": "actual live local HTTP app in isolated browser", "data": "private existing project" if args.url else "labelled synthetic project and messages; no real AI calls"})
+            if not args.url:
+                browser.evaluate("document.querySelector('[data-page=\"conversations\"]').click()")
+                browser.wait("document.querySelector('.message')")
+                with log.open("a", encoding="utf-8") as handle:
+                    handle.write(json.dumps(message('<script>window.__injected=true</script><img src=x onerror="window.__injected=true">'), ensure_ascii=False)+"\n")
+                browser.wait("document.querySelector('#content').textContent.includes('<script>window.__injected')")
+                if not browser.evaluate("window.__injected===undefined && document.images.length===0"):
+                    raise RuntimeError("Project conversation text was interpreted as HTML")
+                with log.open("a", encoding="utf-8") as handle:
+                    handle.write(json.dumps(message("实时验证：新保存的消息已进入网页，无需刷新。"), ensure_ascii=False)+"\n")
+                browser.wait("document.querySelector('#content').textContent.includes('实时验证：新保存的消息')")
+                browser.evaluate("document.querySelector('#knowledge-toggle').click(); document.querySelector('[data-page=\"overview\"]').click()")
+                browser.wait("document.querySelector('#content .stats') && !document.querySelector('.knowledge-card')")
+                browser.command("Emulation.setDeviceMetricsOverride", {"width": 390, "height": 844, "deviceScaleFactor": 1, "mobile": False})
+                time.sleep(.3)
+                if not browser.evaluate("document.documentElement.scrollWidth<=innerWidth+1"):
+                    raise RuntimeError("Mobile layout overflows horizontally")
+                browser.screenshot(output / "web-mobile.png")
+                records.append({"file": "web-mobile.png", "page": "overview-mobile", "kind": "actual responsive live web app", "data": "labelled synthetic project and messages"})
+            if browser.errors:
+                raise RuntimeError("Browser exceptions: "+json.dumps(browser.errors)[:2000])
+            (output / "web-capture.json").write_text(json.dumps({"records": records, "runtime_errors": browser.errors, "checks": "navigation, file selection, live append, independent local follow-up, knowledge toggle, responsive layout" if not args.url else "existing project navigation"}, ensure_ascii=False, indent=2), encoding="utf-8")
+            print(json.dumps({"screenshots": len(records), "output": str(output), "result": "passed"}))
+        finally:
+            if browser:
+                browser.close()
+            if server:
+                server.shutdown()
+                server.server_close()
+            if reader:
+                reader.close()
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

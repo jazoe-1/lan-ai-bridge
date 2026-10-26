@@ -151,17 +151,17 @@ def resolve_codex(env: Mapping[str, str] | None = None) -> str:
 
 
 def sidecar_command(project_root: Path, codex: str, args: Sequence[str]) -> list[str]:
-    tui = Path(__file__).with_name("tui.py")
+    reader = Path(__file__).with_name("web_app.py")
     command = [
         sys.executable,
-        str(tui),
+        str(reader),
         "--project-root",
         str(project_root),
         "--launch-codex",
         "--codex-executable",
         codex,
         "--assistant",
-        "local",
+        "codex",
     ]
     # The equals form permits arguments beginning with '-' to pass argparse.
     command.extend(f"--codex-arg={arg}" for arg in args)
