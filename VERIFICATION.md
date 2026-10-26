@@ -1,0 +1,64 @@
+﻿# 验收记录
+
+Date: 2026-10-11. Environment: Windows, Python 3.12. Session and project exploration are read-only.
+
+## 自动化回归
+
+| 测试集 | 发现 | 通过 | 跳过 | 失败 |
+| --- | ---: | ---: | ---: | ---: |
+| LAN File Bridge | 15 | 14 | 1 | 0 |
+| Agent Explain TUI | 71 | 69 | 2 | 0 |
+| 合计 | 86 | 83 | 3 | 0 |
+
+Skip notes: one symlink case is skipped on this Windows account; POSIX terminal paste runs on macOS/POSIX; native terminal launch is a manual integration check and does not open user windows in unit tests.
+
+覆盖认证、绝对路径/UNC/ADS/穿越、敏感名称、越界 junction、UTF-8 MCP 中文路径、中文下载、大文件流式传输、覆盖保护、失败清理、2003 文件分页；原生 Codex/Claude 格式、去重、已有和新会话、分写 UTF-8、坏行恢复、截断替换、超过 8 MB/200 会话、项目过滤、输入时更新、独立历史、AI 错误回退与取消、关闭解释后查看追问、旧消息上下文、分支及新模块概览。
+
+新增覆盖：135 个脚本无显示深度/前120个扫描上限、隐藏 .github 配置、空目录、读取超限、二进制/凭据台账、Python 解析失败、实际 import/调用行号、包相对与点式导入、同名模块消歧、改名克隆和不同调用/装饰器不混同、完整导出不含全文源码、实际选中文件/函数追问、文件等长修改、取消、真实越界 junction；长压缩行全段覆盖、遗漏/错误摘要/虚构引用/只引用前半段被拒绝、缓存修改后失效、架构脚本清单遗漏拒绝、跨批每对脚本被提供比较、实时 UI 文件筛选/导出、离线报告内容不作为 HTML 执行。
+
+复测：
+
+```powershell
+python -B -m unittest discover -s plugins/lan-file-bridge/tests -v
+python -B -m unittest discover -s plugins/agent-explain-tui/tests -v
+```
+
+## `codex-follow` 回归
+
+The cross-platform entry point covers argument forwarding, one shared sidecar per project, separate state for different projects, recursion protection, stale-state cleanup, and safe Windows process liveness checks. The original `codex` command is not replaced; a failed sidecar startup falls back to Codex directly.
+## ? Codex ??????
+
+?? `codex_launcher.py`?????????????????????????????`--launch-codex` ?????? Codex ??????????????????????? Codex?Windows Terminal??? Windows ???? macOS Terminal ?????????????????????????????????
+## 真实连接和界面
+
+- 当前项目已有原生 Codex 会话已直接接入；原终端继续运行，新保存的准备/结果进入侧栏。
+- Codex CLI 0.160.1 独立解释调用成功，约 26 秒，返回两句中文 MCP 原理说明。
+- Claude Code 2.1.251 独立解释调用成功，约 6.6 秒，中文输入与回答正常。
+- 本轮 Claude 中文连通检查约 7 秒。实际 parser.py 一个文本段约 42 秒完成职责/原理/边界并通过摘要与行号引用检查。
+- 真实功能比较使用两份临时演示脚本：2/2 文本段、2/2 脚本职责均通过，约 127 秒；静态查重 0 组，Claude 找到不同名称和实现的同一文件清单功能候选。跨批摘要比较约 13 秒通过，1/1 脚本组合完成。协议更新后该摘要比较又实际调用一次，约 22 秒；验证 JSON 记录 new_model_calls。截图脚本只复用核验结果，本身不调用模型。
+- 曾尝试主项目较大批次的 AI 全文分析，首批两次 120 秒超时，未计为成功；已缩小批次并保留失败/未完成台账。**主项目程序读取完成，不等于主项目全部 AI 分析完成**。真实 AI 可用性与延迟取决于 CLI 后端，不能据此给出吞吐保证。
+- 八张真实 Windows 终端截图已捕获，使用标注的演示会话验证两个事件源的追加与视图切换；不能将它们称作两个真实 CLI 的同屏录屏。
+- 两种完整主项目地图与重复候选、三种临时 AI 演示地图已实际渲染；独立 headless Edge 使用临时用户目录，验证切换视图、路径筛选、文件详情与重复页。未访问用户浏览器配置。导出 HTML 是快照，终端继续实时跟随。
+- [实际截图和操作方法](plugins/agent-explain-tui/screenshots/README.md)、[捕获清单](plugins/agent-explain-tui/screenshots/runtime-capture.json)。
+
+主动检查真实 AI（会使用对应 CLI 的模型额度）：
+
+```powershell
+python -B plugins/agent-explain-tui/scripts/verify_assistant.py --assistant codex
+python -B plugins/agent-explain-tui/scripts/verify_assistant.py --assistant claude
+python -B plugins/agent-explain-tui/scripts/verify_audit_ai.py --assistant claude --output .agent-explain-audit/ai-verification.json
+```
+
+## 待设备验证
+
+macOS 实机和真实 Windows↔Mac LAN 未完成。已提供 `.github/workflows/test.yml` 的 Windows/macOS × Python 3.12/3.13 矩阵；未发布仓库、未运行 GitHub 云端 CI，不宣称其结果通过。
+
+设备就绪后的步骤：
+
+1. 将目录复制到 Mac，使用 Python 3.12+ 跑两组测试，重点核对 POSIX 输入与 symlink。
+2. 两台机器在同一 LAN，各建含中文文档和二进制的共享测试目录，设置令牌并启动 server.py。
+3. 另一台机器执行 client.py 的 health、roots、list、read、fetch；比较内容、字节数和本地摘要，确认错误令牌及越界路径被拒绝。
+4. 各注册对方 MCP 适配器，让 Codex/Claude 调用 list_roots 与 read_text_file，确认返回另一台机器的文件内容。
+5. 保持已有 Codex/Claude 对话，另开 tui.py；核对历史、新消息、中文追问、项目图、退出后原对话继续运行。
+
+项目图含实际文件、Python AST 定义/导入/部分静态调用及其他语言词法线索；静态图不是完整运行时序。AI 对全部文本段、脚本职责和脚本组合摘要比较分别记录覆盖率，核验清单/摘要/引用不能证明理解正确或证明不存在语义冗余。依赖、构建产物、凭据与链接排除范围明确展示。实时性以消息落盘为准；其他能力边界见两份插件 README。

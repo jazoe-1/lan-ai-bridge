@@ -1,0 +1,23 @@
+[
+  {
+    "file": "runtime-semantic-demo-flow.png",
+    "mode": "flow",
+    "kind": "actual rendered offline HTML in isolated headless browser",
+    "interaction_checks": "file map, path filter, file detail, duplicate map",
+    "source": "F:\\AI\\newP\\.agent-explain-audit\\semantic-demo\\index.html"
+  },
+  {
+    "file": "runtime-semantic-demo-files.png",
+    "mode": "files",
+    "kind": "actual rendered offline HTML in isolated headless browser",
+    "interaction_checks": "file map, path filter, file detail, duplicate map",
+    "source": "F:\\AI\\newP\\.agent-explain-audit\\semantic-demo\\index.html"
+  },
+  {
+    "file": "runtime-semantic-demo-duplicates.png",
+    "mode": "duplicates",
+    "kind": "actual rendered offline HTML in isolated headless browser",
+    "interaction_checks": "file map, path filter, file detail, duplicate map",
+    "source": "F:\\AI\\newP\\.agent-explain-audit\\semantic-demo\\index.html"
+  }
+]

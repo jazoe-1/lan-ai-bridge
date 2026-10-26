@@ -1,0 +1,15 @@
+__pycache__/
+*.py[cod]
+.agent-explain-chat.jsonl
+.pytest_cache/
+.agent-explain-audit/
+.env
+.env.*
+!.env.example
+!.env.template
+*.pem
+*.key
+*.p12
+*.pfx
+.DS_Store
+Thumbs.db

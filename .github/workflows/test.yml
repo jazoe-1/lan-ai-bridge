@@ -1,0 +1,22 @@
+name: Windows and macOS tests
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+jobs:
+  plugins:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, macos-latest]
+        python: ['3.12', '3.13']
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+      - name: File bridge and transfers
+        run: python -B -m unittest discover -s plugins/lan-file-bridge/tests -v
+      - name: Real-time reader and independent chat
+        run: python -B -m unittest discover -s plugins/agent-explain-tui/tests -v

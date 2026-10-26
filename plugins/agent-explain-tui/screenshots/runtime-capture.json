@@ -1,0 +1,93 @@
+{
+  "captured": "2026-10-09 11:25:02",
+  "frames": [
+    {
+      "file": "runtime-live.png",
+      "view": "live",
+      "messages": 10,
+      "pixels": [
+        1584,
+        912
+      ],
+      "kind": "actual Windows console window",
+      "data": "labelled synthetic demo events; no user transcripts"
+    },
+    {
+      "file": "runtime-tree.png",
+      "view": "tree",
+      "messages": 10,
+      "pixels": [
+        1584,
+        912
+      ],
+      "kind": "actual Windows console window",
+      "data": "labelled synthetic demo events; no user transcripts"
+    },
+    {
+      "file": "runtime-architecture.png",
+      "view": "architecture",
+      "messages": 10,
+      "pixels": [
+        1584,
+        912
+      ],
+      "kind": "actual Windows console window",
+      "data": "labelled synthetic demo events; no user transcripts"
+    },
+    {
+      "file": "runtime-files.png",
+      "view": "files",
+      "messages": 10,
+      "pixels": [
+        1584,
+        912
+      ],
+      "kind": "actual Windows console window",
+      "data": "labelled synthetic demo events; no user transcripts"
+    },
+    {
+      "file": "runtime-redundancy.png",
+      "view": "redundancy",
+      "messages": 10,
+      "pixels": [
+        1584,
+        912
+      ],
+      "kind": "actual Windows console window",
+      "data": "labelled synthetic demo events; no user transcripts"
+    },
+    {
+      "file": "runtime-conversations.png",
+      "view": "conversations",
+      "messages": 10,
+      "pixels": [
+        1584,
+        912
+      ],
+      "kind": "actual Windows console window",
+      "data": "labelled synthetic demo events; no user transcripts"
+    },
+    {
+      "file": "runtime-followup.png",
+      "view": "chat",
+      "messages": 11,
+      "pixels": [
+        1584,
+        912
+      ],
+      "kind": "actual Windows console window",
+      "data": "labelled synthetic demo events; no user transcripts"
+    },
+    {
+      "file": "runtime-knowledge-off.png",
+      "view": "live",
+      "messages": 11,
+      "pixels": [
+        1584,
+        912
+      ],
+      "kind": "actual Windows console window",
+      "data": "labelled synthetic demo events; no user transcripts"
+    }
+  ]
+}
