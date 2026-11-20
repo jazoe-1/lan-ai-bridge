@@ -36,7 +36,7 @@ class BusinessFlowsTests(unittest.TestCase):
 ### 2.1 桌面录音与保存
 
 1. `SubmitAudio` 接收桌面请求。输入：PCM 音频；输出：已转写文本。
-2. `StoreTranscript` 写入用户记录。
+2. `StoreTranscript` 根据识别器输出、时间戳生成用户记录。
 3. `E:/avatar/runtime.cs` 在外部播放器展示接收状态。
 
 ### 2.2 回归链
@@ -82,6 +82,8 @@ if __name__ == '__main__':
         self.assertEqual(one['entry']['line'], 3)
         self.assertTrue(all(item['line'] for item in one['evidence']))
         self.assertEqual(two['code_io'], {'inputs': ['text'], 'outputs': ['str']})
+        self.assertEqual(two['inputs'], ['识别器输出、时间戳'])
+        self.assertEqual(two['outputs'], ['用户记录'])
         self.assertEqual(two['connection']['basis'], 'static')
         self.assertEqual(two['connection']['evidence'][0]['line'], 5)
         self.assertEqual(three['unresolved_modules'], ['E:/avatar/runtime.cs'])

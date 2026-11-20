@@ -53,7 +53,10 @@ def _scope_contains(path, directory):
 def _document_io(role):
     # Preserve objects stated explicitly in the document. Leave unmentioned I/O unknown.
     before = _PROSE_INPUT.search(role)
-    after = _PROSE_OUTPUT.search(role)
+    # An input can itself be another component's "输出". Begin output
+    # matching at the verb after the input, so that noun stays on its side.
+    output_start = before.end(1) if before and before.group(1) else 0
+    after = _PROSE_OUTPUT.search(role, output_start)
     inputs = [next(value for value in before.groups() if value).strip()] if before else []
     outputs = [next(value for value in after.groups() if value).strip()] if after else []
     return inputs, outputs
