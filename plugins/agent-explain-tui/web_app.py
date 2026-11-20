@@ -28,10 +28,17 @@ from project_audit import ProjectAuditMonitor, grounded_context
 from tui import Chat, build_parser, parse_reader_options
 from web_goals import WorkObjectives, pick_current_conversation
 from web_insights import ProjectInsights
+from web_business_flows import BusinessFlows
+from web_duplicate_review import DuplicateReview
+from web_session_search import SessionPins, SessionSearch, conversation_key
+from web_turns import TurnWork
 
 
 WEB_DIR = Path(__file__).with_name("web")
 ASSETS = {"/": ("index.html", "text/html; charset=utf-8"), "/app.js": ("app.js", "text/javascript; charset=utf-8"), "/style.css": ("style.css", "text/css; charset=utf-8")}
+for name in ("turn-work", "session-search", "duplicate-review", "business-flows"):
+    ASSETS[f"/{name}.js"] = (f"{name}.js", "text/javascript; charset=utf-8")
+    ASSETS[f"/{name}.css"] = (f"{name}.css", "text/css; charset=utf-8")
 
 
 class ProjectLease:
@@ -65,10 +72,6 @@ class ProjectLease:
             self.handle = None
 
 
-def conversation_key(path):
-    return hashlib.sha256(str(path).encode("utf-8")).hexdigest()[:24]
-
-
 def file_row(file, duplicate_count=0):
     return {key: getattr(file, key) for key in ("path", "kind", "status", "purpose", "reason", "size", "lines", "engine")} | {"duplicates": duplicate_count, "entry": bool(file.entries)}
 
@@ -82,6 +85,10 @@ class Reader:
         self.timeout, self.executable = timeout, executable
         self.conversations = ConversationMonitor(self.root, excluded_files=[self.chat.path, self.root / ".agent-explain-chat.jsonl"], **(conversation_options or {}))
         self.objectives = WorkObjectives(**(conversation_options or {}))
+        self.work = TurnWork(self.root)
+        self.session_search = SessionSearch()
+        self.duplicate_review = DuplicateReview(self.storage, self.root)
+        self.session_pins = SessionPins(self.duplicate_review.path.parent / f"session-pins-{digest}.json")
         options = dict(source_options or {})
         exclusions = options.pop("excluded_paths", [])
         self.source = ProjectAuditMonitor(self.root, excluded_paths=[self.storage, self.chat.path, self.root / ".agent-explain-chat.jsonl", *exclusions], **options)
@@ -141,6 +148,7 @@ class Reader:
         audit = self.source.snapshot()
         conversations = self.conversations.snapshot()
         latest = pick_current_conversation(conversations)
+        self.work.observe(latest, audit)
         selected = next((c for c in conversations if session and conversation_key(c.path) == session), None)
         readable = [e for e in (latest.events if latest else []) if e.role == "assistant" and e.phase != "command"]
         current = (latest.events[latest.turn_start:] if latest.turn_start is not None else latest.events) if latest else []
@@ -161,15 +169,42 @@ class Reader:
                 "semantic_version": self.semantic.version if self.semantic else None,
                 "semantic": {k: semantic[k] for k in ("validated", "total", "status", "reviewed_files", "review_total", "comparison_status")} if semantic else None}
 
-    def conversation_list(self, query="", offset=0, limit=40):
+    def conversation_list(self, query="", offset=0, limit=40, include_pinned=False):
         rows = self.conversations.snapshot()
+        pins = set(self.session_pins.snapshot()) if include_pinned else set()
+        pinned = [c for c in rows if conversation_key(c.path) in pins]
+        if pins:
+            rows = [c for c in rows if conversation_key(c.path) not in pins]
         if query:
             rows = [c for c in rows if query.casefold() in (c.title + " " + c.agent + " " + c.session_id).casefold()]
         return {"total": len(rows), "items": [{"id": conversation_key(c.path), "agent": c.agent, "title": c.title, "messages": c.message_count, "saved_turn": c.activity,
-                                              "modified": c.modified, "branch": c.branch, "session_id": c.session_id, "source": str(c.path)} for c in rows[offset:offset+limit]]}
+                                              "modified": c.modified, "branch": c.branch, "session_id": c.session_id, "source": str(c.path)} for c in [*pinned, *rows[offset:offset+limit]]]}
+
+    def conversation(self, key):
+        rows = self.conversations.snapshot()
+        return next((c for c in rows if conversation_key(c.path) == key), None) if key else pick_current_conversation(rows)
+
+    def turn_work(self, key="", turn_id=""):
+        conversation = self.conversation(key)
+        index = self.index()
+        self.work.observe(self.conversation(""), index["audit"])
+        return {"session": conversation_key(conversation.path) if conversation else None, **self.work.view(conversation, index, turn_id)}
+
+    def review_queue(self, **options):
+        index = self.review_index()
+        conversation = self.conversation("")
+        self.work.observe(conversation, index["audit"])
+        evidence = self.work.view(conversation, index)
+        recent = [row["path"] for row in evidence.get("changes", [])]
+        return self.duplicate_review.queue(index, self.semantic_data(index["audit"]), recent_paths=recent, recent_label="最近主会话的工具记录及同期观察", **options)
+
+    def review_index(self):
+        index = self.index()
+        return {**index, "duplicate_candidate_ids": self.work.group_ids(index["audit"]),
+                "documented_entries": index["insights"].documented_entries}
 
     def messages(self, key, before=None, limit=30):
-        conversation = next((c for c in self.conversations.snapshot() if conversation_key(c.path) == key), None)
+        conversation = self.conversation(key) if key else None
         if conversation is None:
             raise KeyError("没有找到这份会话记录")
         events = [e for e in conversation.events if e.phase != "command"]
@@ -212,7 +247,7 @@ class Reader:
                 for path in {m["path"] for m in group["members"]}:
                     duplicates[path].append(i)
             insights = ProjectInsights(audit, paths, children, outgoing, incoming)
-            self._index = {"audit": audit, "paths": paths, "outgoing": outgoing, "incoming": incoming, "calls": calls, "duplicates": duplicates, "folders": folders, "children": children, "insights": insights}
+            self._index = {"audit": audit, "paths": paths, "outgoing": outgoing, "incoming": incoming, "calls": calls, "duplicates": duplicates, "folders": folders, "children": children, "insights": insights, "business_flows": BusinessFlows(insights)}
             self._index_version = version
             return self._index
 
@@ -441,19 +476,35 @@ class Handler(BaseHTTPRequestHandler):
             if url.path == "/api/state":
                 data = reader.state(value("session"))
             elif url.path == "/api/conversations":
-                data = reader.conversation_list(value("q"), number("offset", 0), number("limit", 40, maximum=100))
+                data = reader.conversation_list(value("q"), number("offset", 0), number("limit", 40, maximum=100), value("pinned") == "1")
+            elif url.path == "/api/session-search":
+                data = reader.session_search.search(reader.conversations.snapshot(), value("q"), number("offset", 0), number("limit", 20, 1, 50))
+            elif url.path == "/api/session-pins":
+                data = {"items": reader.session_pins.snapshot()}
             elif url.path == "/api/messages":
                 data = reader.messages(value("id"), number("before", 0) if "before" in query else None, number("limit", 30, 1, 100))
+            elif url.path == "/api/turn-work":
+                data = reader.turn_work(value("session"), value("turn"))
+            elif url.path == "/api/turn-diff":
+                data = reader.work.diff(reader.conversation(value("session")), reader.index(), value("turn"), value("path"), value("basis"))
             elif url.path == "/api/files":
                 data = reader.files(value("q"), value("directory"), value("scope", "source"), number("offset", 0), number("limit", 60, maximum=100))
             elif url.path == "/api/file":
                 data = reader.file(value("path"), number("start", 1, 1), number("limit", 120, 1, 250), number("symbol_offset", 0))
             elif url.path == "/api/architecture":
                 data = reader.architecture(value("directory"), number("offset", 0), number("limit", 12, 1, 30), value("focus"))
+            elif url.path == "/api/business-flows":
+                data = reader.index()["business_flows"].view(value("directory"), value("flow"))
             elif url.path == "/api/tree":
                 data = reader.tree(value("directory"), value("mode", "structure"), value("scope", "source"), number("offset", 0), number("limit", 8, 1, 30), value("q"))
             elif url.path == "/api/duplicates":
                 data = reader.duplicate_groups(value("q"), number("offset", 0), number("limit", 30, 1, 60), value("scope", "all"))
+            elif url.path == "/api/duplicate-review":
+                data = reader.review_queue(query=value("q"), scope=value("scope", "all"), status=value("status", "pending"),
+                                           offset=number("offset", 0), limit=number("limit", 20, 1, 60), recent_only=value("recent_only") == "1")
+            elif url.path == "/api/duplicate-review/compare":
+                index = reader.review_index()
+                data = reader.duplicate_review.compare(index, reader.semantic_data(index["audit"]), value("id"), left_slot=number("left", 0), right_slot=number("right", 1))
             elif url.path == "/api/chat":
                 with reader._chat_lock:
                     data = {"items": list(reader.chat_items), "busy": reader.chat_busy, "status": reader.chat.status}
@@ -481,6 +532,16 @@ class Handler(BaseHTTPRequestHandler):
                 data = self.server.reader.set_assistant(row.get("assistant"))
             elif self.path == "/api/analysis":
                 data = self.server.reader.start_analysis()
+            elif self.path == "/api/session-pins":
+                reader = self.server.reader
+                session_id, pinned = row.get("session_id"), row.get("pinned")
+                if not isinstance(session_id, str) or type(pinned) is not bool or (pinned and reader.conversation(session_id) is None):
+                    raise ValueError("固定会话必须属于当前项目")
+                data = {"items": reader.session_pins.set(session_id, pinned)}
+            elif self.path == "/api/duplicate-review":
+                reader = self.server.reader
+                index = reader.review_index()
+                data = reader.duplicate_review.decide(index, reader.semantic_data(index["audit"]), row.get("id"), row.get("decision"))
             elif self.path == "/api/stop":
                 data = {"stopped": True}
                 threading.Thread(target=self.server.shutdown, daemon=True).start()
@@ -489,6 +550,8 @@ class Handler(BaseHTTPRequestHandler):
             self.send(200, data)
         except (ValueError, TypeError) as exc:
             self.send(400, {"error": str(exc)})
+        except KeyError as exc:
+            self.send(404, {"error": str(exc)})
         except RuntimeError as exc:
             self.send(409, {"error": str(exc)})
 

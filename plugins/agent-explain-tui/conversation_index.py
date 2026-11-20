@@ -18,6 +18,7 @@ from pathlib import Path
 from typing import Any, Callable, Iterable
 
 from parser import Event
+from web_turns import Turn, TurnTrace
 
 
 TRANSCRIPT_SUFFIXES = {".jsonl", ".ndjson", ".json", ".md"}
@@ -43,6 +44,7 @@ class Conversation:
     subagent: bool = False
     native_goal: dict | None = None
     context_events: frozenset[int] = field(default_factory=frozenset)
+    turns: tuple[Turn, ...] = field(default_factory=tuple)
 
     @property
     def message_count(self) -> int:
@@ -118,6 +120,7 @@ class TranscriptDecoder:
         self._native_goal: dict | None = None
         self._subagent = False
         self._context_events: set[int] = set()
+        self._turn_trace = TurnTrace()
         self.events: list[Event] = []
         # Codex may persist the same message in response_item, event_msg and
         # item_completed. Match the nth occurrence across families so repeating
@@ -180,6 +183,7 @@ class TranscriptDecoder:
         self.session_id = str(row.get("sessionId") or row.get("session_id") or self.session_id)
         self.branch = str(row.get("gitBranch") or self.branch)
         timestamp = str(row.get("timestamp") or row.get("created_at") or "")
+        self._turn_trace.feed(row, len(self.events), self.project_hint, timestamp, self.agent)
 
         if (isinstance(row.get("phase"), str)
                 and row["phase"] in {"preparation", "result", "explanation", "chat", "status", "command"}
@@ -237,6 +241,8 @@ class TranscriptDecoder:
                     self.activity = "working"
                     claude_progress = True
         if not text.strip():
+            if native_claude and role == "assistant" and message.get("stop_reason") in ("end_turn", "stop_sequence"):
+                self._turn_trace.finish("completed", len(self.events), timestamp)
             return
         if role == "user":
             phase = "chat"
@@ -268,7 +274,10 @@ class TranscriptDecoder:
         elif native_claude and role == "user" and user_request_text(text):
             self.activity = "working"
             self._turn_start = len(self.events)
+            self._turn_trace.start(str(row.get("uuid") or f"turn-{self._turn_start}"), self._turn_start, timestamp)
         self.events.append(event)
+        if native_claude and role == "assistant" and message.get("stop_reason") in ("end_turn", "stop_sequence"):
+            self._turn_trace.finish("completed", len(self.events), timestamp)
 
     def conversation(self, modified: float) -> Conversation:
         events = []
@@ -283,7 +292,8 @@ class TranscriptDecoder:
             agent = next(iter(agents)) if len(agents) == 1 else "multi-agent"
         return Conversation(self.path, agent, title[:100], events, self.session_id, self.project_hint, modified, self.branch, self.activity,
                             turn_start=self._turn_start, native_thread_id=self._native_thread_id, subagent=self._subagent,
-                            native_goal=self._native_goal, context_events=frozenset(self._context_events))
+                            native_goal=self._native_goal, context_events=frozenset(self._context_events),
+                            turns=tuple(turn.snapshot() for turn in self._turn_trace.turns))
 
 
 class TranscriptFile:
@@ -295,6 +305,7 @@ class TranscriptFile:
         self.signature: tuple[int, int, int, int] | None = None
         self.prefix = b""
         self.history_skipped = False
+        self.published: Conversation | None = None
 
     def update(self) -> bool:
         stat = self.path.stat()
@@ -453,9 +464,10 @@ class ConversationMonitor:
                     cursor = self._files[path] = TranscriptFile(path)
                     updated = cursor.update()
                 if relevant and (cursor.decoder.events or cursor.decoder.activity != "unknown" or cursor.decoder._native_goal):
-                    if updated:
+                    if updated or cursor.published is None:
                         changed = True
-                    found.append(cursor.decoder.conversation(path.stat().st_mtime))
+                        cursor.published = cursor.decoder.conversation(path.stat().st_mtime)
+                    found.append(cursor.published)
             except (OSError, ValueError) as exc:
                 self.last_error = f"{path}: {exc}"
         for path in set(self._files) - candidates.keys():

@@ -4,8 +4,11 @@ const route = new URLSearchParams(location.hash.slice(1));
 const token = route.get('token') || sessionStorage.getItem('agent-explain-token') || '';
 if (token) sessionStorage.setItem('agent-explain-token', token);
 const initialView = route.get('view') || 'overview';
-const ui = {page: initialView, state: null, session: null, sessionOffset: 0, sessionQuery: '', before: null, paused: false,
-  directory: '', archDirectory: '', architectureOffset: 0, architectureFocus: null, file: null, query: '', scope: 'source', offset: 0, duplicateOffset: 0, duplicateQuery: '', duplicateScope: 'all',
+const linkMessage = route.get('message');
+const initialMessage = linkMessage && /^\d+$/.test(linkMessage) && Number.isSafeInteger(Number(linkMessage)) ? Number(linkMessage) : null;
+const ui = {page: initialView, state: null, session: route.get('session'), sessionOffset: 0, sessionQuery: '', before: initialMessage === null ? null : initialMessage+8, paused: false,
+  messageQuery: '', messageOffset: 0, messageFocus: initialMessage, pendingJump: initialMessage !== null, workSession: null, workTurn: '',
+  directory: '', archDirectory: '', architectureOffset: 0, architectureFocus: null, file: null, query: '', scope: 'source', offset: 0,
   question: '', focusMessage: null, contextLabel: '', codeStart: 1, symbolOffset: 0, folderMore: false, expanded: new Set(), knowledge: localStorage.getItem('agent-explain-knowledge') !== 'off',
   graph: {mode: route.get('map') || 'module', scope: 'source', query: '', expanded: new Set(), offsets: new Map(), cache: new Map(), version: '', pan: {x: 0, y: 0, k: 1}, fit: true, selected: null, dependencies: false}};
 let rendering = 0, polling = false, searchTimer;
@@ -72,7 +75,19 @@ function go(page) {
 function updateRoute() {
   const params = new URLSearchParams({token, view: ui.page});
   if (ui.page === 'architecture') params.set('map', ui.graph.mode);
+  if (ui.page === 'conversations' && ui.session) {
+    params.set('session', ui.session);
+    if (ui.messageFocus !== null) params.set('message', ui.messageFocus);
+  }
   history.replaceState(null, '', '#' + params);
+}
+function jumpToMessage(item) {
+  ui.session = item.session_id;
+  ui.messageFocus = item.message_id;
+  ui.before = item.message_id+8;
+  ui.pendingJump = true;
+  ui.paused = false;
+  go('conversations');
 }
 function capturePosition() {
   const active = document.activeElement;
@@ -90,7 +105,7 @@ async function refreshPage(preserve = false) {
   const request = ++rendering, selectedPage = ui.page, saved = preserve ? capturePosition() : null;
   try {
     let content;
-    if (selectedPage === 'overview') content = overview();
+    if (selectedPage === 'overview') content = await overview();
     else if (selectedPage === 'conversations') content = await conversations();
     else if (selectedPage === 'files') content = await files();
     else if (selectedPage === 'architecture') content = await architecture();
@@ -101,6 +116,14 @@ async function refreshPage(preserve = false) {
     $('content').replaceChildren(content);
     content.mountMap?.();
     if (saved) restorePosition(saved);
+    if (selectedPage === 'conversations' && ui.pendingJump && ui.messageFocus !== null) {
+      const hit = $('transcript')?.querySelector(`[data-message-id="${ui.messageFocus}"]`);
+      if (hit) {
+        hit.scrollIntoView({block: 'center'});
+        hit.focus({preventScroll: true});
+        ui.pendingJump = false;
+      }
+    }
     if (selectedPage === 'conversations' && ui.before === null && !ui.paused) {
       const transcript = $('transcript');
       const prior = saved?.scroll.find(([key]) => key === 'transcript');
@@ -128,23 +151,23 @@ function workObjective(objective, key) {
   if (!goal && !request) box.append(el('p', '这份记录还没有保存明确的任务。', 'helper'));
   return box;
 }
-function overview() {
+async function overview() {
   const s = ui.state, c = s.coverage, root = body('');
   const stats = el('div', undefined, 'stats');
   for (const [title, value, note] of [['项目会话', formatNumber(s.sessions), `${formatNumber(s.messages)} 条可读消息 · 自动跟随`], ['源码文件', `${formatNumber(c.source_read)} / ${formatNumber(c.source_files)}`, c.inventory_complete ? '本轮文件扫描完成' : '首轮扫描中，数量继续增加'], ['重复候选', c.inventory_complete ? formatNumber(s.duplicates) : '分析中', '候选供核对，不等于可删除']]) {
     const n = el('div', undefined, 'stat'); n.append(el('div', title, 'stat-title'), el('div', value, 'stat-value'), el('div', note, 'stat-note')); stats.append(n);
   }
   root.append(stats);
+  root.append(await renderTurnWork(ui.workSession, ui.workTurn));
   const grid = el('div', undefined, 'overview-grid'), left = body('stack'), right = body('stack');
   const recent = body('activity'), latest = s.latest;
   if (latest) {
     const kicker = el('div', undefined, 'card-kicker'); kicker.append(tag(latest.agent === 'codex' ? 'Codex' : 'Claude', 'green'), el('span', savedStatus(latest.saved_turn))); recent.append(kicker);
-    recent.append(workObjective(latest.objective, latest.conversation));
     recent.append(el('div', '最近的准备 / 进展', 'activity-label'));
     const prep = body('activity-block'); folded(prep, latest.preparation || '本轮尚无可读进展。', 'overview-prep-'+(latest.preparation || '').length, 330);
     recent.append(prep, el('div', undefined, 'activity-separator'), el('div', latest.result ? '本轮结果' : latest.previous_result ? '上一轮结果' : '结果', 'activity-label'));
     const result = body('activity-block'); folded(result, latest.result || latest.previous_result || '本轮尚无结果。', 'overview-result-'+(latest.result || latest.previous_result || '').length, 330); recent.append(result);
-    recent.append(btn('进入这份对话，查看完整上下文 →', () => { ui.session = latest.conversation; ui.before = null; go('conversations'); }, 'reading-link'));
+    recent.append(btn('进入这份对话，查看完整上下文 →', () => { ui.session = latest.conversation; ui.before = null; ui.messageFocus = null; go('conversations'); }, 'reading-link'));
   } else recent.append(empty('正在寻找与这个项目关联的原生会话。\n你可以让 Codex / Claude 继续在原窗口工作。'));
   left.append(panel('现在在做什么', recent, tag('实时记录', 'green')));
   const maps = panel('项目架构');
@@ -166,27 +189,42 @@ function overview() {
   grid.append(left, right); root.append(grid); return root;
 }
 async function conversations() {
-  const data = await api(queryURL('/api/conversations', {q: ui.sessionQuery, offset: ui.sessionOffset, limit: 40}));
+  await setSessionPinProject(ui.state.project);
+  const data = await api(queryURL('/api/conversations', {q: ui.sessionQuery, offset: ui.sessionOffset, limit: 40, pinned: '1'}));
   if (!ui.session && data.items.length) ui.session = data.items[0].id;
   const root = body(''), toolbar = el('div', undefined, 'toolbar');
+  root.append(await renderSessionSearch({value: ui.messageQuery, offset: ui.messageOffset, onQuery: value => { ui.messageQuery = value; ui.messageOffset = 0; },
+    onPage: offset => { ui.messageOffset = offset; refreshPage(); }, onJump: jumpToMessage}));
   toolbar.append(input('session-search', '查找会话或关键词…', ui.sessionQuery, value => { ui.sessionQuery = value; ui.sessionOffset = 0; }), el('span', `${data.total} 份记录，包含历史与子会话`, 'counter')); root.append(toolbar);
   const split = el('div', undefined, 'split'), list = body('scroll-panel'); list.dataset.scroll = 'sessions';
-  for (const item of data.items) {
-    const n = btn('', () => { ui.session = item.id; ui.before = null; ui.focusMessage = null; refreshPage(); }, 'session' + (item.id === ui.session ? ' selected' : ''));
+  for (const item of prioritizePinnedSessions(data.items)) {
+    const n = btn('', () => { ui.session = item.id; ui.before = null; ui.focusMessage = null; ui.messageFocus = null; updateRoute(); refreshPage(); }, 'session' + (item.id === ui.session ? ' selected' : ''));
     const top = body('session-top'); top.append(tag(item.agent === 'codex' ? 'Codex' : item.agent === 'claude' ? 'Claude' : item.agent, item.agent === 'claude' ? 'purple' : 'green'), el('span', item.saved_turn === 'working' ? '最近轮次工作中' : item.saved_turn === 'completed' ? '已完成一轮' : '', 'helper'));
     const meta = body('session-meta'); meta.append(el('span', `${item.messages} 条消息`), el('span', date(item.modified)));
-    n.append(top, el('div', item.title || '尚无用户消息', 'session-title'), meta); n.title = item.source; list.append(n);
+    n.append(top, el('div', item.title || '尚无用户消息', 'session-title'), meta); n.title = item.source;
+    const itemRow = body('session-with-pin');
+    const pinned = isSessionPinned(item.id);
+    const pin = btn(pinned ? '取消固定' : '固定', async () => {
+      try { await toggleSessionPin(item.id); refreshPage(true); } catch (error) { notice(error.message, true); }
+    }, 'session-pin-control');
+    pin.setAttribute('aria-pressed', String(pinned));
+    itemRow.append(n, pin); list.append(itemRow);
   }
   if (!data.items.length) list.append(empty('还没有匹配的会话。\n检查阅读设置中的来源，或等待新记录保存。'));
   const listPanel = panel('全部项目会话', list); listPanel.append(pager(data.total, ui.sessionOffset, 40, offset => { ui.sessionOffset = offset; refreshPage(); })); split.append(listPanel);
   if (ui.session) {
     const transcriptData = await api(queryURL('/api/messages', {id: ui.session, before: ui.before, limit: 30}));
     const pane = panel(short(transcriptData.title || '可读会话', 55)), actions = body('message-tools');
-    const follow = el('label', undefined, 'toggle-label'), check = document.createElement('input'); check.type = 'checkbox'; check.checked = !ui.paused; check.onchange = () => { ui.paused = !check.checked; }; follow.append(check, el('span', '自动跟随')); actions.append(follow, btn('回到最新', () => { ui.before = null; ui.paused = false; refreshPage(); }, 'button small ghost')); pane.firstChild.append(actions);
+    const follow = el('label', undefined, 'toggle-label'), check = document.createElement('input'); check.type = 'checkbox'; check.checked = !ui.paused; check.onchange = () => { ui.paused = !check.checked; }; follow.append(check, el('span', '自动跟随'));
+    actions.append(follow, btn('回到最新', () => { ui.before = null; ui.messageFocus = null; ui.paused = false; updateRoute(); refreshPage(); }, 'button small ghost'));
+    actions.append(btn('查看本会话的工作记录', () => { ui.workSession = ui.session; ui.workTurn = ''; go('overview'); }, 'button small ghost'));
+    pane.firstChild.append(actions);
     const transcript = body('scroll-panel messages'); transcript.id = 'transcript'; transcript.dataset.scroll = 'transcript';
     if (transcriptData.has_older) transcript.append(btn('查看更早的 30 条消息', () => { ui.before = transcriptData.before; refreshPage(); }, 'button small ghost'));
     for (const item of transcriptData.items) {
       const card = body('message' + (item.role === 'user' ? ' user' : '')), head = body('message-head');
+      card.dataset.messageId = item.id;
+      if (item.id === ui.messageFocus) { card.classList.add('search-target'); card.tabIndex = -1; ui.expanded.add(`${ui.session}:${item.id}`); }
       head.append(tag(item.role === 'user' ? '你的需求' : item.phase === 'preparation' ? '准备 / 进展' : '结果 / 总结', item.role === 'user' ? '' : item.phase === 'preparation' ? 'blue' : 'green'));
       if (item.timestamp) head.append(el('span', new Date(item.timestamp).toLocaleTimeString('zh-CN', {hour: '2-digit', minute: '2-digit'})));
       card.append(head); folded(card, item.text, ui.session + ':' + item.id, item.role === 'user' ? 450 : 780);
@@ -242,7 +280,7 @@ async function fileDetails(path) {
   detail.append(disclosure(`脚本内部定义 · ${f.symbol_total}`, path+':symbols', [definitions]));
   const boundaries = body(''); for (const b of f.boundaries) boundaries.append(el('p', `L${b.line} · ${b.note}`, 'coverage-line')); if (!f.boundaries.length) boundaries.append(el('p', f.review?.boundary || '未发现明确的静态边界线索；不代表能力无限或没有限制。', 'helper'));
   detail.append(disclosure('能力边界的证据', path+':boundaries', [boundaries]));
-  const duplication = body(''); duplication.append(el('p', f.duplicate_total ? `涉及 ${f.duplicate_total} 组重复候选。先核对调用入口，再判断是否需要合并。` : '尚未发现静态重复候选；这不等于不存在功能重叠。', 'coverage-line')); duplication.append(btn('到重复候选中核对 →', () => { ui.duplicateQuery = basename(path); ui.duplicateOffset = 0; go('duplicates'); }, 'reading-link')); detail.append(disclosure('是否与其他脚本重复', path+':duplicates', [duplication]));
+  const duplication = body(''); duplication.append(el('p', f.duplicate_total ? `涉及 ${f.duplicate_total} 组重复候选。先核对调用入口，再判断是否需要合并。` : '尚未发现静态重复候选；这不等于不存在功能重叠。', 'coverage-line')); duplication.append(btn('到重复候选中核对 →', () => openDuplicateReview(null, {query: path}), 'reading-link')); detail.append(disclosure('是否与其他脚本重复', path+':duplicates', [duplication]));
   const source = body(''); if (f.source.length) {
     const code = body('code-view'); for (const line of f.source) { const row = body('code-line'); row.append(el('span', String(line.line), 'line-no'), el('code', line.text)); code.append(row); } source.append(code);
     source.append(pager(f.source_total, ui.codeStart-1, 120, offset => { ui.codeStart = offset+1; refreshPage(); }));
@@ -376,14 +414,14 @@ async function architecture() {
   const g = ui.graph, version = `${ui.state.source_version}:${ui.state.semantic_version}`;
   if (g.version !== version) { g.cache.clear(); g.version = version; }
   const root = body('mindmap-page'), toolbar = body('mind-toolbar'), tabs = body('mind-tabs');
-  for (const [mode, label] of [['module', '模块协作'], ['structure', '目录思维导图'], ['files', '逐文件图']]) {
+  for (const [mode, label] of [['module', '模块协作'], ['journey', '业务流程'], ['structure', '目录思维导图'], ['files', '逐文件图']]) {
     const tab = btn(label, () => { resetMap(mode); refreshPage(); }, 'mind-tab' + (g.mode === mode ? ' active' : ''));
     tab.dataset.mapMode = mode; tab.setAttribute('aria-pressed', String(g.mode === mode)); tabs.append(tab);
   }
   toolbar.append(tabs);
-  if (g.mode === 'module') {
+  if (g.mode === 'module' || g.mode === 'journey') {
     root.append(toolbar, breadcrumbs(ui.archDirectory, path => { resetMap(g.mode, path); refreshPage(); }));
-    return moduleArchitecture(root);
+    return g.mode === 'journey' ? businessFlowsView(root, ui.archDirectory) : moduleArchitecture(root);
   }
   const tools = body('mind-options');
   if (g.mode === 'files') tools.append(input('map-search', '在全项目查找脚本…', g.query, value => { g.query = value; g.offsets.clear(); g.expanded.clear(); g.selected = null; g.fit = true; }));
@@ -525,47 +563,7 @@ async function architecture() {
   return root;
 }
 
-function duplicateCard(g, key) {
-  const labels = {'identical-file': '文件内容相同', 'same-file': '文件内容相同', 'same-implementation': '函数实现相同', 'renamed-implementation': '局部改名后的相同实现', 'role-overlap': '职责重叠线索', 'copied-block': '跨文件重复代码段', 'normalized-file': '格式不同的相同源码', 'similar-implementation': '实现相似', 'ai-feature-overlap': 'AI 功能对照'};
-  const n = body('duplicate-card'), top = body('duplicate-top'); top.append(el('h3', labels[g.kind] || g.kind), tag(g.confidence === 'high' ? '较强证据' : '需要核对', g.confidence === 'high' ? 'blue' : 'amber')); n.append(top, el('p', g.reason));
-  const evidence = g.evidence;
-  if (evidence?.shared_calls?.length) n.append(el('p', `共同操作 · ${evidence.shared_calls.slice(0, 6).join('、')}`, 'helper'));
-  if (g.relationship) top.append(tag({duplicate_candidate: '功能重叠候选', intentional_layers: '可能是必要分层', unknown: '待进一步确认'}[g.relationship] || 'AI 判断'));
-  const members = body('duplicate-members'); const show = () => { members.replaceChildren(); const visible = ui.expanded.has(key) ? g.members : g.members.slice(0, 4); for (const m of visible) { const row = body('duplicate-member'); row.append(pathButton(m.path, m.line), el('small', `${m.symbol || ''} · L${m.line}${m.end ? '–'+m.end : ''}`)); if (m.quote) row.append(el('small', short(m.quote, 140))); members.append(row); } }; show(); n.append(members);
-  if (g.members.length > 4) n.append(btn(`涉及 ${g.members.length} 个文件 / 定义，展开核对`, () => { ui.expanded.has(key) ? ui.expanded.delete(key) : ui.expanded.add(key); show(); }, 'expand-button')); return n;
-}
-async function duplicates() {
-  const data = await api(queryURL('/api/duplicates', {q: ui.duplicateQuery, scope: ui.duplicateScope, offset: ui.duplicateOffset, limit: 20})), root = body('');
-  const coverage = data.coverage || {};
-  const detail = body('card-body');
-  detail.append(el('p', `${formatNumber(data.static_total)} 组静态候选 · ${formatNumber(data.ai_total)} 组带引用的 AI 对照`, 'coverage-line'));
-  const limits = body('duplicate-limits');
-  limits.append(el('p', `已纳入 ${formatNumber(coverage.nonempty_sources)} 个非空源码，${formatNumber(coverage.tokenized_sources)} 个做过词法比较，${formatNumber(coverage.similarity_pairs)} 对函数做过结构相似比较。`, 'coverage-line'));
-  limits.append(el('p', `未读源码 ${formatNumber(coverage.unread_sources)} 个，排除目录 ${formatNumber(coverage.excluded_directories)} 个，过密候选组 ${formatNumber((coverage.similarity_skipped_buckets || 0)+(coverage.statement_skipped_buckets || 0))} 组，超长函数 ${formatNumber(coverage.similarity_oversize_functions)} 个。`, 'coverage-line'));
-  limits.append(el('p', data.script_pairs == null ? '功能等价尚未完成 AI 对照；不同写法和动态调用可能需要人工核对。' : `功能对照已核验 ${formatNumber(data.compared_pairs)} / ${formatNumber(data.script_pairs)} 对脚本。`, 'coverage-line'));
-  detail.append(disclosure('扫描覆盖与遗漏范围', 'duplicate-coverage', [limits]));
-  root.append(panel('重复扫描范围', detail));
-  const toolbar = body('toolbar duplicate-toolbar');
-  toolbar.append(input('duplicate-search', '筛选文件路径或函数名…', ui.duplicateQuery, value => { ui.duplicateQuery = value; ui.duplicateOffset = 0; }));
-  const select = el('select', undefined, 'compact-select'); select.setAttribute('aria-label', '候选来源');
-  const filters = [['all', '全部重复候选'], ['static', '全部静态候选'], ['identical-file', '全文相同'], ['normalized-file', '词元相同'],
-    ['same-implementation', '函数实现相同'], ['renamed-implementation', '局部改名'], ['copied-block', '重复代码段'],
-    ['similar-implementation', '实现相似'], ['role-overlap', '同名职责重叠'], ['ai', 'AI 功能对照'], ['unreferenced', '无已解析调用线索']];
-  for (const [value, label] of filters) {
-    const option = el('option', label); option.value = value; option.selected = value === ui.duplicateScope; select.append(option);
-  }
-  select.onchange = () => { ui.duplicateScope = select.value; ui.duplicateOffset = 0; refreshPage(); };
-  toolbar.append(select, el('span', `${formatNumber(data.total)} 项`, 'counter')); root.append(toolbar);
-  if (!data.complete) root.append(el('p', '首轮扫描尚未结束，完整重复分析仍在生成。', 'helper'));
-  for (let i = 0; i < data.items.length; i++) {
-    const item = data.items[i];
-    if (ui.duplicateScope === 'unreferenced') {
-      const note = body('duplicate-card'); note.append(el('h3', item.symbol), el('p', item.reason), pathButton(item.path, item.line)); root.append(note);
-    } else root.append(duplicateCard(item, `duplicate:${ui.duplicateScope}:${i+ui.duplicateOffset}`));
-  }
-  if (!data.items.length) root.append(empty(data.complete ? '当前范围没有匹配记录。' : '正在生成重复候选。'));
-  root.append(pager(data.total, ui.duplicateOffset, 20, offset => { ui.duplicateOffset = offset; refreshPage(); })); return root;
-}
+async function duplicates() { return renderDuplicateReview(); }
 async function setAssistant(value) { try { await api('/api/assistant', {assistant: value}); await poll(true); notice('解释后端已切换。主对话继续在原窗口运行。'); } catch (e) { notice(e.message, true); } }
 async function chat() {
   const data = await api('/api/chat'), root = body('chat-layout'), intro = body('chat-intro'); intro.append(el('h2', '知道为什么，而不必马上学透'), el('p', '结合当前项目、选中的文件或对话来回答。这里有独立历史，不写入主会话。'));

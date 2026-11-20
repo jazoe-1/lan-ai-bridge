@@ -1,0 +1,101 @@
+.duplicate-review-page .duplicate-top {
+  align-items: flex-start;
+  gap: 12px;
+}
+.duplicate-card-title,
+.duplicate-priority,
+.duplicate-review-locations,
+.duplicate-review-reference,
+.duplicate-review-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 7px 10px;
+  min-width: 0;
+}
+.duplicate-priority:empty {
+  display: none;
+}
+.duplicate-priority {
+  margin: 2px 0 8px;
+}
+.duplicate-review-locations .helper,
+.duplicate-review-reference .helper,
+.duplicate-review-actions .helper {
+  margin: 0;
+}
+.duplicate-review-compare {
+  margin-bottom: 16px;
+}
+.duplicate-review-compare h2:focus {
+  outline: none;
+}
+.duplicate-review-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+  margin: 12px 0;
+}
+.duplicate-review-side {
+  min-width: 0;
+  padding: 12px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+}
+.duplicate-review-side-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 10px;
+  margin-bottom: 10px;
+}
+.duplicate-review-side-header h3 {
+  flex-basis: 100%;
+}
+.duplicate-review-side-header select {
+  width: 100%;
+  min-width: 0;
+  text-overflow: ellipsis;
+}
+.duplicate-review-side-header .helper {
+  margin: 0;
+}
+.duplicate-review-side details {
+  margin-top: 10px;
+  font-size: 12px;
+  color: #516a7d;
+}
+.duplicate-review-side summary {
+  cursor: pointer;
+  padding: 3px 0;
+}
+.duplicate-review-side details[open] > div {
+  margin-top: 6px;
+}
+.duplicate-review-code {
+  max-height: 340px;
+  padding: 8px 4px;
+}
+.duplicate-review-code .candidate-line {
+  background: #e6f3ee;
+}
+.duplicate-review-code .code-line {
+  width: max-content;
+  min-width: 100%;
+  padding-right: 6px;
+}
+.duplicate-review-route {
+  display: grid;
+  gap: 4px;
+}
+.duplicate-review-route > .path-link {
+  justify-self: start;
+}
+@media (max-width: 760px) {
+  .duplicate-review-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .duplicate-review-page .duplicate-top > .button {
+    align-self: center;
+  }
+}

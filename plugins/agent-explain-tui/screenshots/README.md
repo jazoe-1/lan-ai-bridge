@@ -12,6 +12,8 @@
 
 ![模块协作与文档中的运行主线](web-architecture.png)
 
+![按步骤展示的业务流程](web-business-flow.png)
+
 ![目录思维导图与职责](web-folder-map.png)
 
 ![实时网页逐文件思维导图与点选详情](web-file-map.png)

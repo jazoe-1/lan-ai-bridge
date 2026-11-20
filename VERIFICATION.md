@@ -7,8 +7,8 @@ Date: 2026-11-20. Environment: Windows, Python 3.12. Session and project explora
 | 测试集 | 发现 | 通过 | 跳过 | 失败 |
 | --- | ---: | ---: | ---: | ---: |
 | LAN File Bridge | 15 | 14 | 1 | 0 |
-| Agent Explain（含网页） | 105 | 103 | 2 | 0 |
-| 合计 | 120 | 117 | 3 | 0 |
+| Agent Explain（含网页） | 116 | 114 | 2 | 0 |
+| 合计 | 131 | 128 | 3 | 0 |
 
 Skip notes: one symlink case is skipped on this Windows account; POSIX terminal paste runs on macOS/POSIX; native terminal launch is a manual integration check and does not open user windows in unit tests.
 
@@ -28,6 +28,8 @@ python -B -m unittest discover -s plugins/agent-explain-tui/tests -v
 The cross-platform entry point covers argument forwarding, one shared sidecar per project, separate state for different projects, recursion protection, stale-state cleanup, and safe Windows process liveness checks. The original `codex` command is not replaced; a failed sidecar startup falls back to Codex directly.
 
 ## 实时网页与阅读成本
+
+新版工作台验证了原生日志的成功编辑与失败编辑区分、测试退出码、文件差异、静态受影响模块、扫描前后新增候选，以及旧重复片段仅移动行号时保留审查身份。浏览器实测可打开差异，搜索并定位旧会话中的 Unicode 正文，刷新后回到原消息，固定记录可跨端口重启恢复。重复审查验证了优先级、并排源码与调用证据和决定持久化。业务流程验证文档、静态及真实历史报告的证据分层，也核对了 Lapwing 的正常生成播放链和 Unity 重排链。真实 Lapwing 页面截图保存在本机，浏览器回归另用合成日志验证已知的工具返回值。
 
 本轮验证了 Codex 原生目标的读取和状态更新、Claude 本轮请求、自动续跑的任务延续，以及最近主会话与子会话的区分。目录和文件职责引用文档或代码中的实际位置。模块协作图包含文档流程、启动入口和跨分页的模块关系。历史 AI 职责和功能重叠只有在摘要与引用仍有效时才显示。
 

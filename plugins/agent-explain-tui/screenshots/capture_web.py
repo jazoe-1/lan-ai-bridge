@@ -134,6 +134,12 @@ def main():
                         message("准备核对会话来源和文件职责，保留主窗口的交互方式。阅读器会分别跟随文件变化和新保存的消息。"),
                         message("已接通独立阅读与会话增量更新。项目文件保持只读；发现历史文件读取脚本与当前实现相似，已列为候选，尚未认定可以删除。", "final_answer"),
                         message("下一步把架构、逐文件职责和重复证据分层展示。先让用户看懂当前进展，再按需展开代码；解释可以关闭。")]
+                rows.extend([
+                    {"type": "response_item", "payload": {"type": "custom_tool_call", "name": "apply_patch", "call_id": "synthetic-edit", "input": "*** Begin Patch\n*** Update File: services/file_reader.py\n@@\n-    return result\n+    return sorted(result)\n*** End Patch"}},
+                    {"type": "response_item", "payload": {"type": "custom_tool_call_output", "call_id": "synthetic-edit", "output": "Success. Updated the following files:\nM services/file_reader.py"}},
+                    {"type": "response_item", "payload": {"type": "function_call", "name": "exec_command", "call_id": "synthetic-check", "arguments": json.dumps({"cmd": "python -m unittest"})}},
+                    {"type": "response_item", "payload": {"type": "function_call_output", "call_id": "synthetic-check", "output": "Process exited with code 0\nOutput:\nOK"}},
+                ])
                 log.write_text("".join(json.dumps(row, ensure_ascii=False)+"\n" for row in rows), encoding="utf-8")
                 reader = Reader(project, storage=temporary / "storage", conversation_options={"include_project": False, "codex_home": codex, "claude_home": temporary / "claude"}, source_options={"interval": .1})
                 reader.start(.05)
@@ -152,6 +158,11 @@ def main():
                 browser.wait(condition)
                 if page in {"overview", "conversations"} and not args.url:
                     browser.wait("document.querySelector('.work-objective')?.textContent.includes('接入正在工作的 Codex')")
+                if page == "overview" and not args.url:
+                    browser.wait("document.querySelector('.turn-change-labels')?.textContent.includes('services/file_reader.py') && document.querySelector('.turn-check')?.textContent.includes('通过')")
+                    browser.evaluate("document.querySelector('.turn-diff button').click()")
+                    browser.wait("document.querySelector('.turn-diff pre')?.textContent.includes('+    return sorted(result)')")
+                    browser.evaluate("document.querySelector('.turn-diff button').click()")
                 if page == "files" and not args.url:
                     browser.wait("[...document.querySelectorAll('.file-role')].some(n=>n.textContent.includes('收集目录中的文件名称'))")
                     browser.evaluate("[...document.querySelectorAll('.file-row')].find(n=>n.querySelector('.file-path')?.textContent==='services/file_reader.py').click()")
@@ -167,6 +178,10 @@ def main():
                     if not args.url:
                         browser.wait("document.querySelector('.architecture-chain')?.textContent.includes('索引文件')")
                         browser.wait("document.querySelector('.collaboration-edge .evidence-row .path-link')")
+                    browser.evaluate("document.querySelector('[data-map-mode=\"journey\"]').click()")
+                    browser.wait("document.querySelector('.journey-steps')")
+                    browser.screenshot(output / "web-business-flow.png")
+                    records.append({"file": "web-business-flow.png", "page": "business-flow", "kind": "business steps and source evidence", "data": "private existing project" if args.url else "labelled synthetic project"})
                     browser.evaluate("document.querySelector('[data-map-mode=\"structure\"]').click()")
                     browser.wait("document.querySelector('.mind-node.folder')")
                     screenshot = output / "web-folder-map.png"

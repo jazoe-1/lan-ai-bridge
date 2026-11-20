@@ -1,0 +1,15 @@
+.session-search-panel { margin-bottom: 12px; }
+.session-search-panel > .search { width: min(100%, 400px); }
+.session-search-results { background: #fff; border: 1px solid var(--border); border-radius: 10px; margin-top: 10px; padding: 0 14px; max-height: min(440px, 55vh); overflow: auto; }
+.session-search-count { padding: 10px 0 3px; }
+.session-search-result { padding: 12px 0; }
+.session-search-result + .session-search-result { border-top: 1px solid var(--border); }
+.session-search-location { display: flex; flex-wrap: wrap; align-items: baseline; gap: 3px 10px; }
+.session-search-location strong { overflow-wrap: anywhere; }
+.session-search-snippet { margin: 6px 0 3px; white-space: pre-wrap; overflow-wrap: anywhere; }
+.session-search-snippet mark { color: #234b3c; background: #e4f4dd; border-radius: 3px; }
+.session-with-pin { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; border-bottom: 1px solid #eef1f5; }
+.session-with-pin .session { min-width: 0; border-bottom: 0; }
+.session-pin-control { border: 0; background: transparent; color: #45695a; font-size: 11px; white-space: nowrap; padding: 7px 8px; margin-right: 5px; }
+.session-pin-control:hover, .session-pin-control[aria-pressed="true"] { background: #edf7f1; border-radius: 5px; }
+.message.search-target { outline: 2px solid #7bac91; outline-offset: -2px; border-radius: 8px; }

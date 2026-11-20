@@ -1,0 +1,19 @@
+.turn-work-content { display: grid; gap: 16px; }
+.turn-work-content .work-objective { margin-bottom: 0; }
+.turn-work-content h3 { color: #355c4d; font-size: 13px; margin-bottom: 7px; }
+.turn-work-content summary { font-size: 12px; color: #47685b; cursor: pointer; margin-top: 8px; }
+.turn-toolbar, .turn-change-labels, .turn-candidate { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.turn-request, .turn-duplicate { padding: 14px 16px; background: #f1f8f4; border-radius: 9px; overflow-wrap: anywhere; }
+.turn-request p { font-size: 13px; line-height: 1.7; color: #48655a; }
+.turn-columns { display: grid; grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr); gap: 14px; }
+.turn-section { min-width: 0; border: 1px solid #e1ebe6; border-radius: 9px; padding: 12px 15px; }
+.turn-list, .turn-checks, .turn-affected { display: grid; gap: 7px; margin-top: 8px; }
+.turn-change { display: grid; gap: 5px; padding: 7px 0; border-bottom: 1px solid #eef3f0; }
+.turn-check, .turn-affected-row { display: flex; flex-wrap: wrap; align-items: center; gap: 7px; font-size: 12px; }
+.turn-check .helper, .turn-affected-row .helper { margin: 0; }
+.turn-diff { min-width: 0; }
+.turn-diff pre { margin-top: 8px; max-height: 320px; overflow: auto; padding: 12px; border-radius: 7px; background: #eef4f1; font: 12px/1.6 Consolas, monospace; }
+.turn-candidate { margin-top: 8px; }
+.turn-pending { padding: 0 0 0 20px; font-size: 12px; color: #526e63; }
+.overview-grid { margin-top: 20px; }
+@media (max-width: 650px) { .turn-columns { grid-template-columns: 1fr; } }

@@ -323,6 +323,10 @@ class ProjectInsights:
             return _role(summary, "inferred", *[_proof(f.path, 0, "台账中的文件") for f in records if f.kind != "directory"][:2])
         return _role("当前目录没有可用于确认用途的说明或直接文件。", "unknown")
 
+    @property
+    def documented_entries(self):
+        return self._documentation[2]
+
     def architecture(self, directory="", offset=0, limit=12, focus=""):
         """Group evidence under the immediate child modules of the selected scope."""
         directory = directory.strip("/")
