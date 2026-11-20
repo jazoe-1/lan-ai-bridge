@@ -25,7 +25,11 @@ _TESTS = (
     (r"(?:cargo|go|dotnet)\s+test\b", "项目测试"),
     (r"(?:node)(?:\.exe)?\s+--check\b", "JavaScript 语法检查"),
 )
-_WRAPPED_CALL = re.compile(r"\s*text\(await tools\.(exec_command|apply_patch)\((.*)\)\);?\s*", re.S)
+_WRAPPED_CALL = re.compile(r"(?:[ \t]*// @exec:[^\n]*\n)?\s*text\(await tools\.(exec_command|apply_patch)\((.*)\)\);?\s*", re.S)
+_JS_STRING = r'(?:"(?:[^"\\\r\n]|\\[\s\S])*"|\'(?:[^\'\\\r\n]|\\[\s\S])*\'|`(?:[^`\\]|\\[\s\S])*`)'
+_JS_PROPERTY = re.compile(r'\s*([A-Za-z_]\w*|"[A-Za-z_]\w*")\s*:\s*(' + _JS_STRING + r'|-?\d+|true|false|null)\s*(,|$)')
+_JS_ESCAPE = re.compile(r"\\(u[0-9a-fA-F]{4}|x[0-9a-fA-F]{2}|\r\n|[\s\S])")
+_JS_ESCAPES = {"n": "\n", "r": "\r", "t": "\t", "b": "\b", "f": "\f", "v": "\v", "\n": "", "\r\n": ""}
 
 
 def _object(value):
@@ -38,6 +42,34 @@ def _object(value):
             return {}
         return result if isinstance(result, dict) else {}
     return {}
+
+
+def _tool_literal(value):
+    """Decode the single tool's literal arguments, without evaluating JS."""
+    value = value.strip()
+    try:
+        return json.loads(value)
+    except ValueError:
+        pass
+    if re.fullmatch(_JS_STRING, value):
+        if value.startswith("`") and "${" in value:
+            raise ValueError("dynamic tool argument")
+        def unescape(match):
+            token = match[1]
+            if len(token) > 1 and token[0] in "ux":
+                return chr(int(token[1:], 16))
+            return _JS_ESCAPES.get(token, token)
+        return _JS_ESCAPE.sub(unescape, value[1:-1])
+    if value.startswith("{") and value.endswith("}"):
+        fields, remaining = {}, value[1:-1].strip()
+        while remaining:
+            match = _JS_PROPERTY.match(remaining)
+            if not match:
+                raise ValueError("dynamic tool options")
+            fields[match[1].strip('"')] = _tool_literal(match[2])
+            remaining = remaining[match.end():].strip()
+        return fields
+    raise ValueError("unsupported tool arguments")
 
 
 def _check_label(command):
@@ -108,7 +140,7 @@ class TurnTrace:
             if match:
                 name, arguments = match.groups()
                 try:
-                    arguments = json.loads(arguments)
+                    arguments = _tool_literal(arguments)
                 except ValueError:
                     return
                 wrapped = True
@@ -136,7 +168,7 @@ class TurnTrace:
             return
         turn, edits, label, wrapped, name, cwd = record
         if isinstance(output, list):
-            output = "\n".join(part["text"] for part in output if isinstance(part, dict) and part.get("type") in {"text", "output_text"} and isinstance(part.get("text"), str))
+            output = "\n".join(part["text"] for part in output if isinstance(part, dict) and part.get("type") in {"text", "input_text", "output_text"} and isinstance(part.get("text"), str))
         result = _object(output)
         raw = output if isinstance(output, str) else ""
         if wrapped:

@@ -36,7 +36,7 @@ def wrapped(name, value):
 
 
 def tool_blocks(result):
-    return [{"type": "text", "text": "Script completed\nWall time 0.1 seconds\nOutput:"}, {"type": "text", "text": result}]
+    return [{"type": "input_text", "text": "Script completed\nWall time 0.1 seconds\nOutput:"}, {"type": "input_text", "text": result}]
 
 
 class TurnWorkTests(unittest.TestCase):
@@ -58,9 +58,9 @@ class TurnWorkTests(unittest.TestCase):
         event(self.decoder, "task_started", turn_id="one")
         event(self.decoder, "user_message", message="加一项检查")
         patch_text = "*** Begin Patch\n*** Update File: service.py\n@@\n-VALUE = 1\n+VALUE = 2\n*** End Patch"
-        tool(self.decoder, "edit", "exec", wrapped("apply_patch", patch_text), tool_blocks("{}"))
+        tool(self.decoder, "edit", "exec", "text(await tools.apply_patch(`"+patch_text+"`));", tool_blocks("{}"))
         tool(self.decoder, "failed-edit", "exec", wrapped("apply_patch", patch_text.replace("service.py", "other.py")), tool_blocks('error'))
-        tool(self.decoder, "test", "exec", wrapped("exec_command", {"cmd": "python -B -m unittest"}), tool_blocks('{"exit_code":0,"output":"OK"}'))
+        tool(self.decoder, "test", "exec", "text(await tools.exec_command({cmd:'python -B -m unittest',yield_time_ms:1000}));", tool_blocks('{"exit_code":0,"output":"OK"}'))
         tool(self.decoder, "failed-test", "exec_command", {"cmd": "pytest"}, "Process exited with code 1\nOutput:\nFAILED")
         tool(self.decoder, "ambiguous", "exec_command", {"cmd": "pytest; echo checks"}, "Process exited with code 0")
         event(self.decoder, "agent_message", message="仍需核对打包后的输出。")
