@@ -216,7 +216,7 @@ function responsibilityText(responsibility, key) {
   const content = body('responsibility-block');
   if (!responsibility) return content;
   content.append(el('p', responsibility.summary, 'responsibility'));
-  const basis = {documented: '项目文档', source: '源码线索', 'ai-reviewed': '已核验的 AI 分析'}[responsibility.basis];
+  const basis = {documented: '项目文档', source: '源码线索', inferred: '依据文件推断', 'ai-reviewed': '已核验的 AI 分析'}[responsibility.basis];
   if (responsibility.evidence?.length) content.append(disclosure(basis ? `${basis} · 查看引用` : '查看引用', `responsibility:${key}`, [evidenceRows(responsibility.evidence)]));
   return content;
 }
@@ -310,27 +310,24 @@ async function moduleArchitecture(root) {
   for (const flow of data.documented_flows || []) {
     const chain = el('ol', undefined, 'architecture-chain');
     for (const stage of flow.stages) chain.append(el('li', stage));
-    flows.append(chain, evidenceRows([flow.evidence]));
+    const row = body('architecture-flow-row');
+    row.append(chain, pathButton(flow.evidence.path, flow.evidence.line));
+    flows.append(row);
   }
   if (flows.children.length) root.append(panel('项目文档中的运行主线', flows));
   if (data.entries?.length) {
-    const entries = body('card-body entry-list');
     const renderEntry = entry => {
       const item = body('architecture-entry');
       item.append(pathButton(entry.path, entry.line), el('p', entry.responsibility?.summary || entry.name, 'helper'));
       if (entry.evidence) item.append(evidenceRows([entry.evidence]));
       return item;
     };
-    entries.append(renderEntry(data.entries[0]));
-    const section = panel(data.entries[0].kind === 'documented' ? '文档中的启动入口' : '源码中的启动入口', entries);
-    if (data.entries.length > 1) {
-      const other = body('card-body entry-list');
-      for (const entry of data.entries.slice(1)) other.append(renderEntry(entry));
-      const more = disclosure(`本层检出 ${data.entry_total} 处 · 查看本页其他 ${data.entries.length-1} 处`, `entry:${directory}`, [other]);
-      more.className = 'entry-more';
-      section.append(more);
-    }
-    root.append(section);
+    const entryBar = body('architecture-entry-bar');
+    entryBar.append(el('strong', data.entries[0].kind === 'documented' ? '文档中的启动入口' : '源码中的启动入口'), pathButton(data.entries[0].path, data.entries[0].line));
+    const details = body('entry-list');
+    for (const entry of data.entries) details.append(renderEntry(entry));
+    entryBar.append(disclosure(`入口依据 · 本页 ${data.entries.length}/${data.entry_total}`, `entry:${directory}`, [details]));
+    root.append(entryBar);
   }
   const nodes = new Map([...data.nodes, ...data.related_nodes].map(n => [n.path, n]));
   const choose = path => { ui.architectureFocus = path; refreshPage(true); };

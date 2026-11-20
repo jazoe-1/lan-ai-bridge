@@ -47,6 +47,9 @@ external_repo/
             'app/services/archive.py': 'def archive(item):\n    return item\n',
             'store/persist.py': 'from pathlib import Path\n\ndef save(item):\n    Path("ready").write_text(str(item))\n',
             'checks/schema.py': '"""检查请求字段是否满足协议。"""\n\ndef validate(item):\n    return bool(item)\n',
+            'tools/migration/copy_data.py': '"""把旧数据写入新的归档目录。"""\n',
+            'viewer/Assets/guide.txt': 'Project asset placeholder\n',
+            'viewer/ProjectSettings/ProjectVersion.txt': 'm_EditorVersion: 6000.0.1f1\n',
             'vendor_example/README.md': '# Example\n\nThe example is a teaching project for a different package.\n',
             '.env': 'never use this content in a role',
         }
@@ -75,6 +78,9 @@ external_repo/
         inferred = self.insights.folder('checks')
         self.assertIn('检查请求字段', inferred['summary'])
         self.assertEqual(inferred['basis'], 'inferred')
+        self.assertIn('把旧数据写入新的归档目录', self.insights.folder('tools')['summary'])
+        self.assertIn('Unity 工程', self.insights.folder('viewer')['summary'])
+        self.assertEqual(self.insights.folder('viewer')['evidence'][0]['path'], 'viewer/ProjectSettings/ProjectVersion.txt')
         self.assertIn('写入文本文件', self.insights.file('store/persist.py')['summary'])
         private = self.insights.file('.env')
         self.assertEqual(private['basis'], 'unknown')

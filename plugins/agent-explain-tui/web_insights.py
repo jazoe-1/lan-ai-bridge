@@ -197,7 +197,7 @@ class ProjectInsights:
                 if len(headline) > 8:
                     return _role(_clean(headline), "source", _proof(path, number + 1, lines[number]))
         purpose = _clean(file.purpose)
-        if purpose and not purpose.startswith(("定义：", "脚本/源码", "项目说明文档", "配置/数据", "文本资源")):
+        if purpose and not re.search(r"coding\s*[:=]", purpose) and not purpose.startswith(("定义：", "脚本/源码", "项目说明文档", "配置/数据", "文本资源")):
             first = file.purpose.splitlines()[0]
             for number, raw in enumerate(lines, 1):
                 if first and first in raw:
@@ -255,6 +255,12 @@ class ProjectInsights:
             return notes[path]
         if path in intros:
             return intros[path]
+        version_path = posixpath.join(path, "ProjectSettings/ProjectVersion.txt")
+        version = self.paths.get(version_path)
+        if version and version.status == "read" and posixpath.join(path, "Assets/") in self.paths:
+            for line, text in enumerate(version.text.splitlines(), 1):
+                if text.startswith("m_EditorVersion:"):
+                    return _role("Unity 工程。Assets 存放运行资源与脚本，ProjectSettings 保存工程配置。", "inferred", _proof(version_path, line, text))
         records = self.children.get(path or ".", ())
         direct = [f for f in records if f.kind == "source" and f.status == "read"]
         def representative_order(file):
@@ -290,6 +296,26 @@ class ProjectInsights:
         if contained:
             core = [f"{posixpath.basename(child)}（{_short(notes[child]['summary'], 55)}）" for child in contained]
             return _role("组织了" + "、".join(core) + "。", "inferred", *(notes[child]["evidence"][0] for child in contained))
+        if not direct:
+            descendants = []
+            for child in records:
+                if child.kind != "directory" or child.status == "excluded":
+                    continue
+                child_path = child.path.rstrip("/")
+                if child_path in intros:
+                    descendants.append((child_path, intros[child_path]))
+                else:
+                    files = [f for f in self.children.get(child_path, ()) if f.kind == "source" and f.status == "read"]
+                    for file in sorted(files, key=representative_order)[:3]:
+                        role = self.file(file.path)
+                        if role["evidence"]:
+                            descendants.append((file.path, role))
+                            break
+                if len(descendants) == 2:
+                    break
+            if descendants:
+                descriptions = [f"{posixpath.relpath(child, path or '.')}（{_short(role['summary'], 62)}）" for child, role in descendants]
+                return _role("下级内容包括" + "、".join(descriptions) + "。", "inferred", *(role["evidence"][0] for _, role in descendants))
         extension = Counter(posixpath.splitext(f.path)[1].casefold() for f in records if f.kind != "directory")
         extension.pop("", None)
         if extension:

@@ -119,12 +119,15 @@
 .mindmap-page > .card, .mindmap-page > details { margin-bottom: 16px; }
 .mindmap-page > details { background: white; border: 1px solid var(--border); border-radius: 10px; }
 .mindmap-page > details > summary { padding: 13px 20px; color: #47675b; cursor: pointer; }
-.architecture-chain { display: flex; flex-wrap: wrap; gap: 12px 22px; padding: 0; margin: 0 0 14px; list-style: none; }
+.architecture-flow-row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.architecture-flow-row + .architecture-flow-row { margin-top: 12px; }
+.architecture-chain { display: flex; min-width: 0; flex-wrap: wrap; gap: 12px 22px; padding: 0; margin: 0; list-style: none; }
 .architecture-chain li { position: relative; overflow-wrap: anywhere; padding: 8px 12px; border-radius: 8px; background: #e9f5ee; color: #276450; font-size: 13px; }
 .architecture-chain li + li::before { content: '→'; position: absolute; left: -18px; color: #4a8c76; }
 .entry-list { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(250px, 100%), 1fr)); gap: 16px; }
-.entry-more { padding: 0 26px 18px; color: #526e63; font-size: 12px; }
-.entry-more > .entry-list { padding: 16px 0 0; }
+.architecture-entry-bar { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; padding: 12px 15px; margin-bottom: 16px; border: 1px solid var(--border); background: #fff; border-radius: 9px; color: #526e63; font-size: 12px; }
+.architecture-entry-bar details[open] { flex-basis: 100%; }
+.architecture-entry-bar .entry-list { padding-top: 14px; }
 .module-picker { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(150px, 100%), 1fr)); gap: 8px; margin-bottom: 22px; }
 .module-tile { display: flex; flex-direction: column; gap: 5px; text-align: left; min-width: 0; padding: 9px 11px; border: 1px solid #dce7e2; border-radius: 8px; background: #fff; color: #386454; overflow-wrap: anywhere; }
 .module-tile.selected { border-color: #59a88b; background: #edf7f1; }
