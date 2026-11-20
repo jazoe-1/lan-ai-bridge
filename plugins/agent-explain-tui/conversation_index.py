@@ -10,6 +10,7 @@ import json
 import ntpath
 import posixpath
 import os
+import re
 import threading
 from collections import defaultdict
 from dataclasses import dataclass, field
@@ -21,6 +22,9 @@ from parser import Event
 
 TRANSCRIPT_SUFFIXES = {".jsonl", ".ndjson", ".json", ".md"}
 IGNORED_DIRS = {".git", "node_modules", "__pycache__", ".venv", "venv", "dist", "build", ".agent-explain-audit"}
+GOAL_STATUSES = {"active", "paused", "blocked", "usage_limited", "budget_limited", "complete"}
+_LEADING_CONTEXT = re.compile(r"^<(environment_context|permissions instructions|system-reminder)(?:\s[^>]*)?>.*?</\1>\s*", re.DOTALL)
+_INTERNAL_USER = re.compile(r"^<(?:codex_internal_context|subagent_notification|send_user_message_question_reply|task-notification|local-command-caveat|local-command-stdout|local-command-stderr|command-name|system-reminder|user-prompt-submit-hook)(?:\s|>)")
 
 
 @dataclass
@@ -34,6 +38,11 @@ class Conversation:
     modified: float = 0
     branch: str = ""
     activity: str = "unknown"
+    turn_start: int | None = None
+    native_thread_id: str = ""
+    subagent: bool = False
+    native_goal: dict | None = None
+    context_events: frozenset[int] = field(default_factory=frozenset)
 
     @property
     def message_count(self) -> int:
@@ -56,6 +65,15 @@ def _text(value: Any) -> str:
             return ""
         return str(value.get("text", ""))
     return ""
+
+
+def user_request_text(text: str) -> str:
+    text = text.strip()
+    while match := _LEADING_CONTEXT.match(text):
+        text = text[match.end():].lstrip()
+    if text.startswith(("<environment_context", "<permissions instructions")) or _INTERNAL_USER.match(text):
+        return ""
+    return text
 
 
 def _path_key(value: str | Path) -> str:
@@ -95,6 +113,11 @@ class TranscriptDecoder:
         self.branch = ""
         self.activity = "unknown"
         self._active_turn = ""
+        self._turn_start: int | None = None
+        self._native_thread_id = ""
+        self._native_goal: dict | None = None
+        self._subagent = False
+        self._context_events: set[int] = set()
         self.events: list[Event] = []
         # Codex may persist the same message in response_item, event_msg and
         # item_completed. Match the nth occurrence across families so repeating
@@ -120,18 +143,37 @@ class TranscriptDecoder:
         kind = str(row.get("type", ""))
         if kind == "event_msg":
             subtype = payload.get("type")
-            turn = str(payload.get("root_turn_id") or payload.get("turn_id") or "")
+            turn = str(payload.get("turn_id") or payload.get("root_turn_id") or "")
             if subtype == "task_started":
                 self.activity, self._active_turn = "working", turn
+                self._turn_start = len(self.events)
             elif subtype in {"task_complete", "turn_aborted"}:
                 # A late completion for an older turn must not make a newer
                 # turn appear finished. This is saved-log state, not a process
                 # liveness probe: a crashed CLI can leave a working record.
                 if not turn or not self._active_turn or turn == self._active_turn:
                     self.activity = "completed" if subtype == "task_complete" else "interrupted"
+            elif subtype == "thread_goal_updated" and self._native_thread_id:
+                goal = payload.get("goal")
+                if payload.get("threadId") == self._native_thread_id:
+                    if goal is None:
+                        self._native_goal = None
+                    elif isinstance(goal, dict) and goal.get("threadId") == self._native_thread_id:
+                        objective, status = goal.get("objective"), goal.get("status")
+                        if isinstance(objective, str) and objective.strip() and isinstance(status, str) and status in GOAL_STATUSES:
+                            updated = goal.get("updatedAt")
+                            self._native_goal = {"text": objective.strip(), "status": status,
+                                                 "updated_at": updated * 1000 if isinstance(updated, int) else None,
+                                                 "source": "transcript"}
         if kind == "session_meta":
             self.agent = "codex"
             self.session_id = str(payload.get("session_id") or payload.get("id") or self.session_id)
+            # Subagent rollouts can share the parent's session_id. Native goals
+            # belong to the distinct id recorded in session_meta.
+            self._native_thread_id = str(payload.get("id") or payload.get("session_id") or "")
+            source = payload.get("source")
+            self._subagent |= bool(payload.get("parent_thread_id") or source == "subagent" or
+                                   (isinstance(source, dict) and "subagent" in source))
             git = payload.get("git", {})
             if isinstance(git, dict):
                 self.branch = str(git.get("branch", ""))
@@ -180,9 +222,28 @@ class TranscriptDecoder:
         if role not in {"user", "assistant"}:
             return
         text = _text(message.get("content") or message.get("text"))
+        context_event = bool(row.get("isMeta") or row.get("isCompactSummary"))
+        native_claude = family == "claude" and self.agent == "claude"
+        claude_progress = False
+        if native_claude:
+            self._subagent |= bool(row.get("isSidechain") and row.get("agentId"))
+            if role == "assistant":
+                # Claude's saved completion is explicit even on records whose
+                # content contains only tool blocks or an empty text chunk.
+                stop = message.get("stop_reason")
+                if stop in ("end_turn", "stop_sequence"):
+                    self.activity = "completed"
+                elif stop in ("tool_use", "pause_turn"):
+                    self.activity = "working"
+                    claude_progress = True
         if not text.strip():
             return
-        phase = "chat" if role == "user" else "preparation" if message.get("phase") in {"commentary", "preparation"} else "result"
+        if role == "user":
+            phase = "chat"
+        elif claude_progress or message.get("phase") in ("commentary", "preparation"):
+            phase = "preparation"
+        else:
+            phase = "result"
         agent = str(row.get("agent") or self.agent)
         event = Event(agent, phase, text, timestamp, role)
         identifier = str(row.get("uuid") or message.get("id") or "")
@@ -202,19 +263,27 @@ class TranscriptDecoder:
                     old.phase = phase
                 return
             slots.append(len(self.events))
+        if context_event:
+            self._context_events.add(len(self.events))
+        elif native_claude and role == "user" and user_request_text(text):
+            self.activity = "working"
+            self._turn_start = len(self.events)
         self.events.append(event)
 
     def conversation(self, modified: float) -> Conversation:
         events = []
         for event in self.events:
             events.append(Event(event.agent, event.phase, event.text, event.timestamp, event.role, self.session_id, str(self.path)))
-        title = next((e.text.strip().replace("\n", " ") for e in events if e.role == "user" and not e.text.lstrip().startswith(("<environment_context>", "<permissions instructions>"))), "")
-        title = title or next((e.text.strip().replace("\n", " ") for e in events), self.path.stem)
+        title = next((request.replace("\n", " ") for i, e in enumerate(events) if e.role == "user" and i not in self._context_events and (request := user_request_text(e.text))), "")
+        title = title or next((e.text.strip().replace("\n", " ") for i, e in enumerate(events)
+                               if e.role != "user" and e.phase != "command" and i not in self._context_events), self.path.stem)
         agents = {e.agent for e in events if e.agent != "session"}
         agent = self.agent
         if agent == "session" and agents:
             agent = next(iter(agents)) if len(agents) == 1 else "multi-agent"
-        return Conversation(self.path, agent, title[:100], events, self.session_id, self.project_hint, modified, self.branch, self.activity)
+        return Conversation(self.path, agent, title[:100], events, self.session_id, self.project_hint, modified, self.branch, self.activity,
+                            turn_start=self._turn_start, native_thread_id=self._native_thread_id, subagent=self._subagent,
+                            native_goal=self._native_goal, context_events=frozenset(self._context_events))
 
 
 class TranscriptFile:
@@ -383,7 +452,7 @@ class ConversationMonitor:
                 if relevant and cursor.history_skipped:
                     cursor = self._files[path] = TranscriptFile(path)
                     updated = cursor.update()
-                if relevant and (cursor.decoder.events or cursor.decoder.activity != "unknown"):
+                if relevant and (cursor.decoder.events or cursor.decoder.activity != "unknown" or cursor.decoder._native_goal):
                     if updated:
                         changed = True
                     found.append(cursor.decoder.conversation(path.stat().st_mtime))

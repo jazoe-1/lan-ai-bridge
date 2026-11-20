@@ -97,3 +97,51 @@
   .stat-value { grid-column: 2; grid-row: 1 / 3; font-size: 25px; margin: 0 0 0 15px; }
   .stat-note { margin-top: 6px; }
 }
+
+.work-objective { margin: 0 0 22px; padding: 18px 20px; background: #edf6f1; border-left: 3px solid #57a08a; border-radius: 7px; }
+.work-objective h3 { color: #256953; margin-bottom: 7px; }
+.work-objective h3:not(:first-child) { margin-top: 18px; }
+.split .card > .work-objective { margin: 0 23px 10px; }
+.responsibility-block { padding: 0 0 14px; }
+.card > .responsibility-block { padding: 0 26px 22px; }
+.responsibility-block .responsibility { margin: 0 0 10px; overflow-wrap: anywhere; }
+.responsibility-block summary, .module-architecture summary, .duplicate-limits { color: #526e63; font-size: 12px; }
+.evidence-list { display: grid; gap: 8px; margin-top: 10px; }
+.evidence-row { display: flex; flex-wrap: wrap; align-items: center; gap: 5px 10px; min-width: 0; }
+.evidence-row .helper { margin: 0; }
+.evidence-quote { flex-basis: 100%; font: 11px/1.6 Consolas, monospace; color: #688074; overflow-wrap: anywhere; }
+.file-role { color: #49685e; font-size: 12px; margin: 5px 0 4px; line-height: 1.55; overflow-wrap: anywhere; }
+.folder-summaries { display: flex; flex-wrap: wrap; gap: 8px; margin: 0 0 18px; align-items: stretch; }
+.folder-summary { display: flex; flex-direction: column; gap: 5px; text-align: left; width: min(225px, 100%); border: 1px solid #d9e7e0; padding: 10px 12px; border-radius: 8px; background: #fff; color: #365e4e; overflow-wrap: anywhere; }
+.folder-summary span, .module-tile span { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; font-size: 11px; line-height: 1.55; }
+.folder-summary:hover, .module-tile:hover { background: #f5faf7; border-color: #89b6a5; }
+.mind-node .mind-note { fill: #4c705e; font-size: 11px; }
+.mindmap-page > .card, .mindmap-page > details { margin-bottom: 16px; }
+.mindmap-page > details { background: white; border: 1px solid var(--border); border-radius: 10px; }
+.mindmap-page > details > summary { padding: 13px 20px; color: #47675b; cursor: pointer; }
+.architecture-chain { display: flex; flex-wrap: wrap; gap: 12px 22px; padding: 0; margin: 0 0 14px; list-style: none; }
+.architecture-chain li { position: relative; overflow-wrap: anywhere; padding: 8px 12px; border-radius: 8px; background: #e9f5ee; color: #276450; font-size: 13px; }
+.architecture-chain li + li::before { content: '→'; position: absolute; left: -18px; color: #4a8c76; }
+.entry-list { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(250px, 100%), 1fr)); gap: 16px; }
+.entry-more { padding: 0 26px 18px; color: #526e63; font-size: 12px; }
+.entry-more > .entry-list { padding: 16px 0 0; }
+.module-picker { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(150px, 100%), 1fr)); gap: 8px; margin-bottom: 22px; }
+.module-tile { display: flex; flex-direction: column; gap: 5px; text-align: left; min-width: 0; padding: 9px 11px; border: 1px solid #dce7e2; border-radius: 8px; background: #fff; color: #386454; overflow-wrap: anywhere; }
+.module-tile.selected { border-color: #59a88b; background: #edf7f1; }
+.collaboration-diagram { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) minmax(0, 1fr); gap: 15px; align-items: start; padding: 18px; border-radius: 10px; background: #f3f8f5; }
+.collaboration-center { padding: 14px; background: white; border: 1px solid #a4c9b8; border-radius: 9px; overflow-wrap: anywhere; }
+.collaboration-center h3, .collaboration-side h3 { margin-bottom: 10px; color: #2d5d4c; }
+.collaboration-edge { margin-bottom: 12px; }
+.collaboration-link { display: flex; gap: 8px; align-items: center; }
+.collaboration-link .module-tile { flex: 1; }
+.edge-arrow { color: #458c74; font-size: 19px; }
+.collaboration-edge details { margin: 6px 0 0; overflow-wrap: anywhere; }
+.duplicate-toolbar { margin-top: 18px; }
+.duplicate-limits { margin-top: 10px; }
+.duplicate-member { flex-wrap: wrap; }
+@media (max-width: 650px) {
+  .collaboration-diagram { grid-template-columns: minmax(0, 1fr); }
+  .collaboration-center { grid-row: 1; }
+  .collaboration-link .edge-arrow { display: none; }
+  .mind-tab { white-space: normal; }
+}

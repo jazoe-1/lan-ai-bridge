@@ -118,7 +118,7 @@ def main():
                     "adapters/codex.py": '"""只读接入 Codex 保存的项目会话。"""\ndef read_session():\n    return []\n',
                     "web/reader.js": '// 展示项目地图与可读对话，独立追问不进入主会话。\nexport function showProject(project) { return project.name; }\n',
                     "tests/test_reader.py": '"""验证文件信息与会话增量更新。"""\nfrom services.file_reader import collect\ndef test_files():\n    assert callable(collect)\n',
-                    "README.md": "# 合成演示项目，非用户源码\n\n用于验证实时网页的浏览器交互。\n",
+                    "README.md": "# 合成演示项目，非用户源码\n\n用于验证实时网页的浏览器交互。\n\n## 架构\n\n`读取会话 → 索引文件 → 展示概览`\n\n- `app/`：协调文件和会话扫描。\n- `adapters/`：读取原生会话记录。\n- `services/`：为项目索引收集文件。\n\n## 启动\n\n```sh\npython app/main.py\n```\n",
                 }
                 for name, text in files.items():
                     file = project / name
@@ -148,9 +148,12 @@ def main():
             browser.wait("document.querySelector('#content .stats') && document.querySelector('#connection').textContent.includes('正常')")
             for page in ["overview", "conversations", "architecture", "files", "duplicates", "chat"]:
                 browser.evaluate(f"document.querySelector('[data-page=\"{page}\"]').click()")
-                condition = {"overview": "document.querySelector('#content .stats')", "conversations": "document.querySelector('.message')", "architecture": "document.querySelector('.mind-node')", "files": "document.querySelector('.file-row')", "duplicates": "document.querySelector('.duplicate-card') || document.querySelector('#content .empty-state')", "chat": "document.querySelector('#chat-question')"}[page]
+                condition = {"overview": "document.querySelector('#content .stats')", "conversations": "document.querySelector('.message')", "architecture": "document.querySelector('.collaboration-diagram')", "files": "document.querySelector('.file-row')", "duplicates": "document.querySelector('.duplicate-card') || document.querySelector('#content .empty-state')", "chat": "document.querySelector('#chat-question')"}[page]
                 browser.wait(condition)
+                if page in {"overview", "conversations"} and not args.url:
+                    browser.wait("document.querySelector('.work-objective')?.textContent.includes('接入正在工作的 Codex')")
                 if page == "files" and not args.url:
+                    browser.wait("[...document.querySelectorAll('.file-role')].some(n=>n.textContent.includes('收集目录中的文件名称'))")
                     browser.evaluate("[...document.querySelectorAll('.file-row')].find(n=>n.querySelector('.file-path')?.textContent==='services/file_reader.py').click()")
                     browser.wait("document.querySelector('.detail-header h2')?.textContent==='file_reader.py'")
                 if page == "chat" and not args.url:
@@ -162,6 +165,15 @@ def main():
                 records.append({"file": screenshot.name, "page": page, "kind": "actual live local HTTP app in isolated browser", "data": "private existing project" if args.url else "labelled synthetic project and messages; no real AI calls"})
                 if page == "architecture":
                     if not args.url:
+                        browser.wait("document.querySelector('.architecture-chain')?.textContent.includes('索引文件')")
+                        browser.wait("document.querySelector('.collaboration-edge .evidence-row .path-link')")
+                    browser.evaluate("document.querySelector('[data-map-mode=\"structure\"]').click()")
+                    browser.wait("document.querySelector('.mind-node.folder')")
+                    screenshot = output / "web-folder-map.png"
+                    browser.screenshot(screenshot)
+                    records.append({"file": screenshot.name, "page": "folder-mindmap", "kind": "actual directory mind map", "data": "private existing project" if args.url else "labelled synthetic project"})
+                    if not args.url:
+                        browser.wait("document.querySelector('.mind-node[data-path=\"services\"] .mind-note')?.textContent.includes('为项目索引收集文件')")
                         initial = browser.evaluate("document.querySelectorAll('.mind-node').length")
                         browser.evaluate("document.querySelector('[data-expand=\"services\"]').dispatchEvent(new MouseEvent('click', {bubbles:true}))")
                         browser.wait(f"document.querySelectorAll('.mind-node').length>{initial}")

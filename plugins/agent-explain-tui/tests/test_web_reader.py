@@ -30,6 +30,31 @@ def message(text, phase="commentary"):
 
 
 class WebReaderTests(unittest.TestCase):
+    def test_saved_function_overlap_reaches_candidates_and_file_responsibilities(self):
+        storage = self.base / "saved-review"
+        storage.mkdir()
+        files = {f.path: f for f in self.reader.source.snapshot().files if f.kind == "source"}
+        members = [{"path": name, "line": line, "quote": quote, "digest": files[name].digest[:16]} for name, line, quote in (
+            ("main.py", 1, "from service import collect"), ("service.py", 2, "def collect():"),
+        )]
+        review = {"path": "service.py", "digest": files["service.py"].digest[:16], "role": "提供项目索引的数据收集入口。",
+                  "flow": "入口调用收集函数。", "deployment": "由 main.py 引用。", "boundary": "返回值受调用方约定约束。",
+                  "citations": [{"line": 2, "quote": "def collect():"}]}
+        overlap = {"kind": "ai-feature-overlap", "confidence": "candidate", "relationship": "duplicate_candidate", "reason": "用于测试历史记录核验。", "members": members}
+        stale = {**overlap, "members": [members[0], {**members[1], "digest": "stale"}]}
+        (storage / "ai-ledger.json").write_text(json.dumps({"file_reviews": [review], "feature_overlaps": [overlap, stale]}), encoding="utf-8")
+        reader = Reader(self.root, storage=storage, conversation_options={"include_defaults": False, "include_project": False})
+        try:
+            reader.start()
+            self.wait(lambda: reader.source.snapshot().complete)
+            result = reader.duplicate_groups(scope="ai")
+            self.assertEqual(result["items"], [overlap])
+            detail = reader.file("service.py")
+            self.assertEqual(detail["responsibility"]["summary"], review["role"])
+            self.assertEqual(detail["duplicate_total"], 1)
+        finally:
+            reader.close()
+
     def test_loopback_server_startup_does_not_require_reverse_dns(self):
         with patch("http.server.socket.getfqdn", side_effect=AssertionError("loopback startup must not depend on DNS")):
             server = LocalServer(self.reader)

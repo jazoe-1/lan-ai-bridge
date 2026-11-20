@@ -13,7 +13,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 import webbrowser
-from collections import Counter, defaultdict
+from collections import defaultdict
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path, PurePosixPath
 from socketserver import TCPServer
@@ -26,6 +26,8 @@ from conversation_index import ConversationMonitor
 from explain import explain_text
 from project_audit import ProjectAuditMonitor, grounded_context
 from tui import Chat, build_parser, parse_reader_options
+from web_goals import WorkObjectives, pick_current_conversation
+from web_insights import ProjectInsights
 
 
 WEB_DIR = Path(__file__).with_name("web")
@@ -79,6 +81,7 @@ class Reader:
         self.chat = Chat(Path(chat_file) if chat_file else self.storage / "chat.jsonl", assistant_cmd, assistant, executable, timeout)
         self.timeout, self.executable = timeout, executable
         self.conversations = ConversationMonitor(self.root, excluded_files=[self.chat.path, self.root / ".agent-explain-chat.jsonl"], **(conversation_options or {}))
+        self.objectives = WorkObjectives(**(conversation_options or {}))
         options = dict(source_options or {})
         exclusions = options.pop("excluded_paths", [])
         self.source = ProjectAuditMonitor(self.root, excluded_paths=[self.storage, self.chat.path, self.root / ".agent-explain-chat.jsonl", *exclusions], **options)
@@ -89,10 +92,15 @@ class Reader:
         self.chat_busy = False
         self.chat_job = None
         self.chat_items = [{"question": q, "answer": a, "status": "已保存的独立追问", "id": str(i)} for i, (q, a) in enumerate(self.chat.history)]
-        self.semantic = None
+        ledger = self.storage / "ai-ledger.json"
+        self.semantic = self.new_semantic_audit(ledger) if ledger.is_file() else None
         self._semantic_key, self._semantic_data = None, None
         self.launch_note = ""
         self.started = time.time()
+
+    def new_semantic_audit(self, ledger):
+        runner = AssistantRunner(self.chat.runner.backend, self.chat.assistant_cmd, self.executable, self.timeout)
+        return SemanticAudit(runner, ledger)
 
     def start(self, interval=.5, follow=True):
         if follow:
@@ -111,31 +119,46 @@ class Reader:
         self.source.stop()
 
     def semantic_data(self, audit):
-        if not self.semantic or not audit.complete:
+        if not audit.complete:
             return None
-        key = self.source.version, self.semantic.version
         with self._semantic_lock:
-            if key != self._semantic_key:
+            if not self.semantic:
+                return None
+            version = self.semantic.version
+            if self._semantic_key is None or self._semantic_key[0] is not audit or self._semantic_key[1] != version:
                 self._semantic_data = self.semantic.snapshot(audit)
-                self._semantic_key = key
+                self._semantic_data["reviews_by_path"] = {r["path"]: r for r in self._semantic_data["file_reviews"]}
+                overlaps_by_path = defaultdict(list)
+                for group in self._semantic_data["feature_overlaps"]:
+                    if group["relationship"] == "duplicate_candidate":
+                        for path in {m["path"] for m in group["members"]}:
+                            overlaps_by_path[path].append(group)
+                self._semantic_data["overlaps_by_path"] = overlaps_by_path
+                self._semantic_key = audit, version
             return self._semantic_data
 
-    def state(self):
+    def state(self, session=""):
         audit = self.source.snapshot()
         conversations = self.conversations.snapshot()
-        latest = next((c for c in conversations if c.agent == "codex"), conversations[0] if conversations else None)
+        latest = pick_current_conversation(conversations)
+        selected = next((c for c in conversations if session and conversation_key(c.path) == session), None)
         readable = [e for e in (latest.events if latest else []) if e.role == "assistant" and e.phase != "command"]
+        current = (latest.events[latest.turn_start:] if latest.turn_start is not None else latest.events) if latest else []
         last = readable[-1] if readable else None
-        preparation = next((e for e in reversed(readable) if e.phase == "preparation"), None)
-        result = next((e for e in reversed(readable) if e.phase == "result"), None)
+        preparation = next((e for e in reversed(current) if e.role == "assistant" and e.phase == "preparation"), None)
+        result = next((e for e in reversed(current) if e.role == "assistant" and e.phase == "result"), None)
+        previous_result = next((e for e in reversed(readable) if e.phase == "result"), None) if result is None else None
         semantic = self.semantic_data(audit)
         return {"project": str(self.root), "name": self.root.name, "source_version": self.source.version, "conversation_version": self.conversations.version,
                 "coverage": audit.coverage(), "scan_status": self.source.status, "sessions": len(conversations), "messages": sum(c.message_count for c in conversations),
-                "duplicates": len(audit.duplicates), "imports": len(audit.dependencies), "calls": len(audit.call_edges), "watch_error": self.conversations.last_error,
-                "latest": {"conversation": conversation_key(latest.path), "title": latest.title, "agent": latest.agent, "saved_turn": latest.activity,
-                           "preparation": preparation.text[:4000] if preparation else "", "result": result.text[:4000] if result else "", "text": last.text[:4000] if last else ""} if latest else None,
+                "duplicates": len(audit.duplicates) + sum(g["relationship"] == "duplicate_candidate" for g in (semantic or {}).get("feature_overlaps", [])), "imports": len(audit.dependencies), "calls": len(audit.call_edges), "watch_error": self.conversations.last_error,
+                "latest": {"conversation": conversation_key(latest.path), "title": latest.title, "agent": latest.agent, "saved_turn": latest.activity, "objective": self.objectives.describe(latest),
+                           "preparation": preparation.text[:4000] if preparation else "", "result": result.text[:4000] if result else "",
+                           "previous_result": previous_result.text[:4000] if previous_result else "", "text": last.text[:4000] if last else ""} if latest else None,
                 "knowledge": explain_text(last.text, detail="brief") if last else "", "assistant": self.chat.backend_name, "chat_status": self.chat.status,
                 "chat_busy": self.chat_busy, "chat_count": len(self.chat_items), "launch_note": self.launch_note,
+                "selected_objective": self.objectives.describe(selected) if selected is not None else None,
+                "semantic_version": self.semantic.version if self.semantic else None,
                 "semantic": {k: semantic[k] for k in ("validated", "total", "status", "reviewed_files", "review_total", "comparison_status")} if semantic else None}
 
     def conversation_list(self, query="", offset=0, limit=40):
@@ -153,6 +176,7 @@ class Reader:
         end = min(len(events), before) if before is not None else len(events)
         begin = max(0, end-limit)
         return {"id": key, "title": conversation.title, "total": len(events), "before": begin, "has_older": begin > 0,
+                "objective": self.objectives.describe(conversation),
                 "items": [{"id": i, "role": e.role or "assistant", "phase": e.phase, "text": e.text, "timestamp": e.timestamp, "agent": e.agent} for i, e in enumerate(events[begin:end], begin)]}
 
     def index(self):
@@ -187,7 +211,8 @@ class Reader:
             for i, group in enumerate(audit.duplicates):
                 for path in {m["path"] for m in group["members"]}:
                     duplicates[path].append(i)
-            self._index = {"audit": audit, "paths": paths, "outgoing": outgoing, "incoming": incoming, "calls": calls, "duplicates": duplicates, "folders": folders, "children": children}
+            insights = ProjectInsights(audit, paths, children, outgoing, incoming)
+            self._index = {"audit": audit, "paths": paths, "outgoing": outgoing, "incoming": incoming, "calls": calls, "duplicates": duplicates, "folders": folders, "children": children, "insights": insights}
             self._index_version = version
             return self._index
 
@@ -202,10 +227,16 @@ class Reader:
                 record = index["paths"].get(path+"/")
                 if scope == "source" and not counts["source"] and not (record and record.status == "excluded"):
                     continue
-                folders.append({"path": path, "kind": "directory", "name": PurePosixPath(path).name, **counts, "status": record.status if record else "directory"})
+                folders.append({"path": path, "kind": "directory", "name": PurePosixPath(path).name, **counts,
+                                "status": record.status if record else "directory", "responsibility": index["insights"].folder(path)})
         folders.sort(key=lambda f: f["name"].casefold())
-        return {"items": [file_row(f, len(index["duplicates"][f.path])) for f in rows[offset:offset+limit]], "total": len(rows), "folders": folders, "offset": offset,
-                "complete": index["audit"].complete, "directory": directory}
+        semantic = self.semantic_data(index["audit"]) or {}
+        reviews = semantic.get("reviews_by_path", {})
+        overlaps = semantic.get("overlaps_by_path", {})
+        items = [{**file_row(f, len(index["duplicates"].get(f.path, [])) + len(overlaps.get(f.path, []))),
+                  "responsibility": index["insights"].file(f.path, reviews.get(f.path))} for f in rows[offset:offset+limit]]
+        return {"items": items, "total": len(rows), "folders": folders, "offset": offset,
+                "complete": index["audit"].complete, "directory": directory, "responsibility": index["insights"].folder(directory)}
 
     def file(self, path, start=1, limit=120, symbol_offset=0):
         index = self.index()
@@ -213,42 +244,42 @@ class Reader:
         if file is None:
             raise KeyError("该路径尚未出现在项目台账中")
         symbols = file.symbols[symbol_offset:symbol_offset+100]
-        semantic = self.semantic_data(index["audit"])
-        review = next((r for r in (semantic or {}).get("file_reviews", []) if r["path"] == path), None)
+        semantic = self.semantic_data(index["audit"]) or {}
+        review = semantic.get("reviews_by_path", {}).get(path)
+        duplicates = [index["audit"].duplicates[i] for i in index["duplicates"].get(path, [])]
+        duplicates.extend(semantic.get("overlaps_by_path", {}).get(path, []))
         text = file.text.splitlines() if file.status == "read" else []
         start = max(1, min(start, max(1, len(text))))
         return {**file_row(file), "digest": file.digest, "symbols": [{k: getattr(s, k) for k in ("name", "kind", "line", "end", "purpose")} for s in symbols],
                 "symbol_total": len(file.symbols), "symbol_offset": symbol_offset, "entries": file.entries,
                 "outgoing": index["outgoing"][path][:60], "incoming": index["incoming"][path][:60], "outgoing_total": len(index["outgoing"][path]), "incoming_total": len(index["incoming"][path]),
                 "calls": index["calls"][path][:60], "call_total": len(index["calls"][path]), "boundaries": file.boundaries[:60],
-                "duplicates": [index["audit"].duplicates[i] for i in index["duplicates"][path][:8]], "duplicate_total": len(index["duplicates"][path]),
+                "duplicates": duplicates[:8], "duplicate_total": len(duplicates),
                 "source": [{"line": i+1, "text": line} for i, line in enumerate(text[start-1:start-1+limit], start-1)], "source_total": len(text), "source_start": start,
-                "review": review, "complete": index["audit"].complete}
+                "review": review, "responsibility": index["insights"].file(path, review), "complete": index["audit"].complete}
 
-    def architecture(self, directory=""):
+    def architecture(self, directory="", offset=0, limit=12, focus=""):
         index = self.index()
-        listing = self.files(directory=directory, limit=0)
-        nodes = listing["folders"]
-        if not nodes:
-            nodes = [{"path": f.path, "kind": "file", "name": PurePosixPath(f.path).name, "files": 1, "source": 1, "status": f.status} for f in index["audit"].files if f.kind == "source" and str(PurePosixPath(f.path).parent) == (directory or ".")]
-        prefix = directory.rstrip("/") + "/" if directory else ""
-        def group(path):
-            if not path.startswith(prefix):
-                return None
-            rest = path[len(prefix):]
-            return prefix + rest.split("/")[0]
-        edges = Counter((group(e["from"]), group(e["to"])) for e in index["audit"].dependencies)
-        node_paths = {n["path"] for n in nodes}
-        for node in nodes:
-            readme = index["paths"].get(node["path"]+"/README.md")
-            node["purpose"] = readme.purpose if readme and readme.status == "read" else ""
-        return {"nodes": nodes, "edges": [{"from": a, "to": b, "count": count} for (a, b), count in edges.items() if a != b and a in node_paths and b in node_paths],
-                "complete": index["audit"].complete, "directory": directory, "entries": [file_row(f) for f in index["audit"].files if f.entries and str(PurePosixPath(f.path).parent) == (directory or ".")][:30]}
+        graph = index["insights"].architecture(directory, offset, limit, focus)
+        reviews = (self.semantic_data(index["audit"]) or {}).get("reviews_by_path", {})
+        for node in [*graph["nodes"], *graph["related_nodes"], *graph["entries"]]:
+            if node["path"] in reviews:
+                node["responsibility"] = index["insights"].file(node["path"], reviews[node["path"]])
+        return graph
 
-    def duplicate_groups(self, query="", offset=0, limit=30):
+    def duplicate_groups(self, query="", offset=0, limit=30, scope="all"):
         audit = self.source.snapshot()
-        groups = [g for g in audit.duplicates if not query or any(query.casefold() in m["path"].casefold() for m in g["members"])]
-        return {"total": len(groups), "items": groups[offset:offset+limit], "complete": audit.complete, "offset": offset}
+        semantic = self.semantic_data(audit) or {}
+        overlaps = semantic.get("feature_overlaps", [])
+        scopes = {"all": [*audit.duplicates, *overlaps], "static": audit.duplicates, "ai": overlaps, "unreferenced": audit.unreferenced}
+        groups = scopes.get(scope)
+        if groups is None:
+            groups = [group for group in audit.duplicates if group["kind"] == scope]
+        needle = query.casefold()
+        groups = [g for g in groups if not needle or any(needle in (m["path"] + " " + m.get("symbol", "")).casefold() for m in g.get("members", [g]))]
+        return {"total": len(groups), "items": groups[offset:offset+limit], "complete": audit.complete, "offset": offset,
+                "static_total": len(audit.duplicates), "ai_total": len(overlaps), "coverage": audit.duplicate_coverage(),
+                "compared_pairs": semantic.get("compared_pairs", 0), "script_pairs": semantic.get("script_pairs")}
 
     def tree(self, directory="", mode="structure", scope="source", offset=0, limit=8, query=""):
         index = self.index()
@@ -265,16 +296,21 @@ class Reader:
             return (record.kind != "directory", -source_count if mode == "structure" and not query else 0, record.path.casefold())
         records = sorted(records, key=order)
         nodes = []
+        semantic = self.semantic_data(index["audit"]) or {}
+        reviews = semantic.get("reviews_by_path", {})
+        overlaps = semantic.get("overlaps_by_path", {})
         for record in records[offset:offset+limit]:
             path = record.path.rstrip("/")
             is_folder = record.kind == "directory"
             counts = index["folders"].get(path, {})
-            readme = index["paths"].get(path+"/README.md") if is_folder else None
+            responsibility = index["insights"].folder(path) if is_folder else index["insights"].file(record.path, reviews.get(record.path))
             nodes.append({"path": path, "name": PurePosixPath(path).name, "kind": "folder" if is_folder else "file", "status": record.status,
-                          "purpose": (readme.purpose if readme and readme.status == "read" else record.purpose or record.reason)[:180],
+                          "purpose": responsibility["summary"], "responsibility": responsibility,
                           "source": counts.get("source", 1 if record.kind == "source" else 0), "entries": counts.get("entries", int(bool(record.entries))),
-                          "files": counts.get("files", 1), "duplicates": len(index["duplicates"].get(record.path, [])), "expandable": is_folder and record.status != "excluded"})
-        return {"directory": directory, "nodes": nodes, "total": len(records), "offset": offset, "has_more": offset+limit < len(records), "complete": index["audit"].complete}
+                          "files": counts.get("files", 1), "duplicates": len(index["duplicates"].get(record.path, [])) + len(overlaps.get(record.path, [])),
+                          "expandable": is_folder and record.status != "excluded"})
+        return {"directory": directory, "nodes": nodes, "total": len(records), "offset": offset, "has_more": offset+limit < len(records),
+                "complete": index["audit"].complete, "responsibility": index["insights"].folder(directory)}
 
     def ask(self, question, file=None, conversation=None, message_id=None):
         if self._closed.is_set():
@@ -313,12 +349,14 @@ class Reader:
         with self._chat_lock:
             if self.chat_busy:
                 raise RuntimeError("等待当前追问完成后再切换")
-            if self.semantic:
-                self.semantic.close()
-                self.semantic = None
+            with self._semantic_lock:
+                if self.semantic:
+                    self.semantic.close()
+                self.chat.close()
+                self.chat = Chat(self.chat.path, None, backend, self.executable, self.timeout)
+                ledger = self.storage / "ai-ledger.json"
+                self.semantic = self.new_semantic_audit(ledger) if ledger.is_file() else None
                 self._semantic_key, self._semantic_data = None, None
-            self.chat.close()
-            self.chat = Chat(self.chat.path, None, backend, self.executable, self.timeout)
         return {"assistant": self.chat.backend_name}
 
     def start_analysis(self):
@@ -331,7 +369,7 @@ class Reader:
             if self._closed.is_set():
                 raise RuntimeError("阅读器已停止")
             if not self.semantic:
-                self.semantic = SemanticAudit(AssistantRunner(self.chat.runner.backend, self.chat.assistant_cmd, self.executable, self.timeout), self.storage / "ai-ledger.json")
+                self.semantic = self.new_semantic_audit(self.storage / "ai-ledger.json")
             return {"started": self.semantic.start(audit)}
 
 
@@ -401,7 +439,7 @@ class Handler(BaseHTTPRequestHandler):
         reader = self.server.reader
         try:
             if url.path == "/api/state":
-                data = reader.state()
+                data = reader.state(value("session"))
             elif url.path == "/api/conversations":
                 data = reader.conversation_list(value("q"), number("offset", 0), number("limit", 40, maximum=100))
             elif url.path == "/api/messages":
@@ -411,11 +449,11 @@ class Handler(BaseHTTPRequestHandler):
             elif url.path == "/api/file":
                 data = reader.file(value("path"), number("start", 1, 1), number("limit", 120, 1, 250), number("symbol_offset", 0))
             elif url.path == "/api/architecture":
-                data = reader.architecture(value("directory"))
+                data = reader.architecture(value("directory"), number("offset", 0), number("limit", 12, 1, 30), value("focus"))
             elif url.path == "/api/tree":
                 data = reader.tree(value("directory"), value("mode", "structure"), value("scope", "source"), number("offset", 0), number("limit", 8, 1, 30), value("q"))
             elif url.path == "/api/duplicates":
-                data = reader.duplicate_groups(value("q"), number("offset", 0), number("limit", 30, 1, 60))
+                data = reader.duplicate_groups(value("q"), number("offset", 0), number("limit", 30, 1, 60), value("scope", "all"))
             elif url.path == "/api/chat":
                 with reader._chat_lock:
                     data = {"items": list(reader.chat_items), "busy": reader.chat_busy, "status": reader.chat.status}

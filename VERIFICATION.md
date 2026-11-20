@@ -1,14 +1,14 @@
 # 验收记录
 
-Date: 2026-10-26. Environment: Windows, Python 3.12. Session and project exploration are read-only.
+Date: 2026-11-20. Environment: Windows, Python 3.12. Session and project exploration are read-only.
 
 ## 自动化回归
 
 | 测试集 | 发现 | 通过 | 跳过 | 失败 |
 | --- | ---: | ---: | ---: | ---: |
 | LAN File Bridge | 15 | 14 | 1 | 0 |
-| Agent Explain（含网页） | 92 | 90 | 2 | 0 |
-| 合计 | 107 | 104 | 3 | 0 |
+| Agent Explain（含网页） | 105 | 103 | 2 | 0 |
+| 合计 | 120 | 117 | 3 | 0 |
 
 Skip notes: one symlink case is skipped on this Windows account; POSIX terminal paste runs on macOS/POSIX; native terminal launch is a manual integration check and does not open user windows in unit tests.
 
@@ -28,6 +28,10 @@ python -B -m unittest discover -s plugins/agent-explain-tui/tests -v
 The cross-platform entry point covers argument forwarding, one shared sidecar per project, separate state for different projects, recursion protection, stale-state cleanup, and safe Windows process liveness checks. The original `codex` command is not replaced; a failed sidecar startup falls back to Codex directly.
 
 ## 实时网页与阅读成本
+
+本轮验证了 Codex 原生目标的读取和状态更新、Claude 本轮请求、自动续跑的任务延续，以及最近主会话与子会话的区分。目录和文件职责引用文档或代码中的实际位置。模块协作图包含文档流程、启动入口和跨分页的模块关系。历史 AI 职责和功能重叠只有在摘要与引用仍有效时才显示。
+
+在 Lapwing 的限定范围内，一次只读复查盘点 12,030 个文件，比较 2,239 个非空源码，得到 3,461 组静态候选和 307 条无已解析引用线索。48 个目录处于扫描范围外。静态候选需结合调用入口和业务差异核对，功能等价仍是独立的覆盖项。
 
 `agent-explain` 默认改为本机网页；`--terminal` 保留原终端。文件扫描、原生会话解码、AI 引用核验和独立解释后端复用已有实现。六个页面分别提供工作概览、分页会话、两种实时思维导图、逐文件职责/证据、重复候选和独立追问。长内容折叠，源码按行分页；画布默认一层、每组八项，可继续翻组，不生成包含数万节点的巨大默认画布。
 

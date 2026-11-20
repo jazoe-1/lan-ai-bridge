@@ -17,7 +17,7 @@ import sys
 import threading
 import time
 from collections import Counter, defaultdict
-from dataclasses import asdict, dataclass, field
+from dataclasses import dataclass, field
 from difflib import SequenceMatcher
 from pathlib import Path, PurePosixPath
 
@@ -26,6 +26,13 @@ SOURCE_EXTS = {".py", ".pyw", ".js", ".ts", ".jsx", ".tsx", ".mjs", ".cjs", ".vu
 TEXT_EXTS = SOURCE_EXTS | {".md", ".txt", ".json", ".jsonl", ".ndjson", ".yaml", ".yml", ".toml", ".ini", ".cfg", ".conf", ".html", ".css", ".svg", ".xml", ".csv", ".lock"}
 BINARY_EXTS = {".png", ".jpg", ".jpeg", ".gif", ".webp", ".ico", ".bmp", ".wav", ".mp3", ".ogg", ".flac", ".mp4", ".mov", ".avi", ".zip", ".7z", ".gz", ".exe", ".dll", ".so", ".dylib", ".pdb", ".pyc", ".pt", ".pth", ".onnx", ".safetensors", ".bin", ".npz", ".npy"}
 SENSITIVE_NAMES = {".env", "credentials.json", "id_rsa", "id_ed25519", ".agent-explain-chat.jsonl"}
+JS_EXTS = {".js", ".jsx", ".mjs", ".cjs", ".ts", ".tsx"}
+JS_TOKEN = re.compile(
+    r'(?P<trivia>\s+|//[^\n]*|/\*[\s\S]*?\*/)'
+    r'|(?:"(?:[^"\\\n\r]|\\[\s\S])*"|\'(?:[^\'\\\n\r]|\\[\s\S])*\')'
+    r'|[$\w]+|===|!==|>>>|\*\*|<<|>>|&&|\|\||\?\?|\?\.|=>|\.\.\.|[+=!<>*%&|^-]='
+    r'|\+\+|--|[{}()\[\];,.?:<>+*%&|^!~=-]',
+)
 
 
 @dataclass
@@ -39,6 +46,8 @@ class Symbol:
     renamed: str = ""
     shape: list[str] = field(default_factory=list)
     calls: list[str] = field(default_factory=list)
+    decorators: tuple[str, ...] = ()
+    role_calls: frozenset[str] = frozenset()
 
 
 @dataclass
@@ -59,6 +68,8 @@ class FileRecord:
     boundaries: list[dict] = field(default_factory=list)
     references: list[str] = field(default_factory=list)
     text: str = field(default="", repr=False)
+    normalized_digest: str = field(default="", repr=False)
+    statement_suites: list[tuple[tuple[int, int, str], ...]] = field(default_factory=list, repr=False)
 
 
 @dataclass
@@ -72,6 +83,7 @@ class Audit:
     errors: list[str] = field(default_factory=list)
     complete: bool = False
     elapsed: float = 0
+    clone_stats: dict = field(default_factory=dict)
 
     def coverage(self) -> dict:
         statuses = Counter(f.status for f in self.files)
@@ -83,10 +95,21 @@ class Audit:
         # Never export source contents or AST comparison payloads into the report.
         records = []
         for record in self.files:
-            row = {key: value for key, value in vars(record).items() if key not in {"text", "symbols"}}
-            row["symbols"] = [{key: value for key, value in asdict(symbol).items() if key not in {"fingerprint", "renamed", "shape"}} for symbol in record.symbols]
+            row = {key: value for key, value in vars(record).items() if key not in {"text", "symbols", "normalized_digest", "statement_suites"}}
+            row["symbols"] = [{key: value for key, value in vars(symbol).items() if key not in {"fingerprint", "renamed", "shape", "decorators", "role_calls"}} for symbol in record.symbols]
             records.append(row)
-        return {"schema": 1, "root": self.root, "coverage": self.coverage(), "elapsed_seconds": self.elapsed, "files": records, "dependencies": self.dependencies, "call_edges": self.call_edges, "duplicates": self.duplicates, "unreferenced_candidates": self.unreferenced, "errors": self.errors, "limits": "Static evidence is not a runtime trace. Lexical languages, dynamic dispatch and semantic equivalence need review. Excluded directories are not expanded."}
+        return {"schema": 1, "root": self.root, "coverage": self.coverage(), "duplicate_coverage": self.duplicate_coverage(), "elapsed_seconds": self.elapsed, "files": records, "dependencies": self.dependencies, "call_edges": self.call_edges, "duplicates": self.duplicates, "unreferenced_candidates": self.unreferenced, "errors": self.errors, "limits": "Static evidence is not a runtime trace. Lexical languages, dynamic dispatch and semantic equivalence need review. Excluded directories are not expanded."}
+
+    def duplicate_coverage(self) -> dict:
+        return {
+            "nonempty_sources": 0, "python_functions": 0, "eligible_functions": 0,
+            "tokenized_sources": 0, "similarity_pairs": 0, "similarity_skipped_buckets": 0,
+            "similarity_oversize_functions": 0, "statement_windows": 0, "statement_skipped_buckets": 0,
+            **self.clone_stats,
+            "unread_sources": sum(file.kind == "source" and file.status != "read" for file in self.files),
+            "excluded_directories": sum(file.kind == "directory" and file.status == "excluded" for file in self.files),
+            "unreferenced": len(self.unreferenced), "complete": self.complete,
+        }
 
 
 def _digest(text: str) -> str:
@@ -125,17 +148,26 @@ class _Normalize(ast.NodeTransformer):
     visit_AsyncFunctionDef = visit_FunctionDef
 
 
-def _signature(node: ast.FunctionDef) -> tuple[str, str, list[str]]:
+def _signature(node: ast.FunctionDef) -> tuple[str, str, list[str], frozenset[str]]:
     exact = _Normalize().visit(copy.deepcopy(node))
     # Rename only locally bound names; preserve external calls and literals so
     # structurally identical but differently behaving functions are not "exact".
     bound = [arg.arg for arg in [*node.args.posonlyargs, *node.args.args, *node.args.kwonlyargs]]
     bound += [arg.arg for arg in (node.args.vararg, node.args.kwarg) if arg]
     bound += [n.id for n in ast.walk(node) if isinstance(n, ast.Name) and isinstance(n.ctx, ast.Store)]
-    names = {name: f"LOCAL_{i}" for i, name in enumerate(dict.fromkeys(bound))}
+    nonlocal_names = {name for n in ast.walk(node) if isinstance(n, (ast.Global, ast.Nonlocal)) for name in n.names}
+    names = {name: f"LOCAL_{i}" for i, name in enumerate(dict.fromkeys(n for n in bound if n not in nonlocal_names))}
     renamed = _Normalize(names).visit(copy.deepcopy(node))
-    shape = [type(n).__name__ + (":" + _target(n.func) if isinstance(n, ast.Call) else "") for n in ast.walk(exact)]
-    return _digest(ast.dump(exact, include_attributes=False)), _digest(ast.dump(renamed, include_attributes=False)), shape
+    shape, role_calls = [], set()
+    for item in ast.walk(renamed):
+        name = type(item).__name__
+        if isinstance(item, ast.Call):
+            target = re.sub(r"^LOCAL_\d+\b", "local", _target(item.func))
+            if target:
+                name += ":" + target
+                role_calls.add(target)
+        shape.append(name)
+    return _digest(ast.dump(exact, include_attributes=False)), _digest(ast.dump(renamed, include_attributes=False)), shape, frozenset(role_calls)
 
 
 class _PythonVisitor(ast.NodeVisitor):
@@ -147,8 +179,9 @@ class _PythonVisitor(ast.NodeVisitor):
         name = ".".join([*self.scope, node.name])
         symbol = Symbol(name, kind, node.lineno, node.end_lineno or node.lineno, (ast.get_docstring(node) or "").split("\n\n")[0][:300])
         if kind == "function":
-            symbol.fingerprint, symbol.renamed, symbol.shape = _signature(node)
+            symbol.fingerprint, symbol.renamed, symbol.shape, symbol.role_calls = _signature(node)
             symbol.calls = sorted({_target(n.func) for n in ast.walk(node) if isinstance(n, ast.Call) and _target(n.func)})
+            symbol.decorators = tuple(ast.dump(item, include_attributes=False) for item in node.decorator_list)
         self.record.symbols.append(symbol)
         self.scope.append(node.name)
         self.generic_visit(node)
@@ -195,6 +228,46 @@ class _PythonVisitor(ast.NodeVisitor):
         self.generic_visit(node)
 
 
+def _statement_suites(module):
+    """Index runs of executable sibling statements, including nested suites."""
+    ignored = (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef, ast.Import, ast.ImportFrom, ast.Pass)
+    for node in ast.walk(module):
+        for _, statements in ast.iter_fields(node):
+            if not isinstance(statements, list) or len(statements) < 4 or not all(isinstance(item, ast.stmt) for item in statements):
+                continue
+            run = []
+            for item in statements:
+                if isinstance(item, ignored) or (isinstance(item, ast.Expr) and isinstance(item.value, ast.Constant)):
+                    if len(run) >= 4:
+                        yield tuple(run)
+                    run = []
+                    continue
+                run.append((item.lineno, item.end_lineno or item.lineno, _digest(ast.dump(item, include_attributes=False))))
+            if len(run) >= 4:
+                yield tuple(run)
+
+
+def _js_token_digest(text):
+    # Preserve lexical token boundaries and the presence of line breaks. If a
+    # slash or template literal is ambiguous, defer to byte-level comparison.
+    tokens = []
+    end = 0
+    line_break = False
+    for match in JS_TOKEN.finditer(text):
+        if match.start() != end:
+            return ""
+        end = match.end()
+        value = match.group()
+        if match.lastgroup == "trivia":
+            line_break |= any(char in value for char in ("\n", "\r", "\u2028", "\u2029"))
+        else:
+            if line_break and tokens:
+                tokens.append("\n")
+            tokens.append(value)
+            line_break = False
+    return _digest("\0".join(tokens)) if end == len(text) and len(tokens) >= 24 else ""
+
+
 def _analyze(record: FileRecord):
     suffix = PurePosixPath(record.path).suffix.lower()
     if suffix in {".py", ".pyw"}:
@@ -203,12 +276,15 @@ def _analyze(record: FileRecord):
             record.engine = "python-ast"
             record.purpose = (ast.get_docstring(module) or "").split("\n\n")[0][:300]
             _PythonVisitor(record).visit(module)
+            record.statement_suites = list(_statement_suites(module))
             record.entries = [node.lineno for node in ast.walk(module) if isinstance(node, ast.If) and any(isinstance(child, ast.Compare) and _target(child.left) == "__name__" and any(isinstance(value, ast.Constant) and value.value == "__main__" for value in child.comparators) for child in ast.walk(node.test))]
         except (SyntaxError, RecursionError, ValueError) as exc:
             record.engine = "python-parse-error"
             record.reason = f"全文已读，Python 语法解析失败：{exc}"
     elif record.kind == "source":
         record.engine = "lexical"
+        if suffix in JS_EXTS:
+            record.normalized_digest = _js_token_digest(record.text)
         # Explicitly heuristic; do not claim AST resolution for these languages.
         definition = re.compile(r"(?:\b(?:function|func|fn|class|def)\s+([A-Za-z_$][\w$]*)|\b(?:const|let|var)\s+([A-Za-z_$][\w$]*)\s*=\s*(?:async\s*)?(?:\([^\n]*\)|[\w$]+)\s*=>)")
         for number, line in enumerate(record.text.splitlines(), 1):
@@ -239,7 +315,11 @@ def _kind(path: Path) -> str:
     return "config" if path.suffix.lower() in TEXT_EXTS or path.name in {"Dockerfile", "Makefile", ".gitignore"} else "resource"
 
 
-def scan_project(root: str | Path, max_bytes: int = 2 * 1024 * 1024, progress=None, cancelled=None, excluded_paths=(), previous_files=()) -> Audit:
+def _inventory_signature(audit):
+    return (tuple((file.path, file.digest, file.status, file.size, file.reason) for file in audit.files), tuple(audit.errors))
+
+
+def scan_project(root: str | Path, max_bytes: int = 2 * 1024 * 1024, progress=None, cancelled=None, excluded_paths=(), previous_files=(), previous_audit=None) -> Audit:
     base = Path(root).expanduser().resolve()
     audit = Audit(str(base))
     started = time.monotonic()
@@ -326,6 +406,11 @@ def scan_project(root: str | Path, max_bytes: int = 2 * 1024 * 1024, progress=No
                 progress(audit, relative)
     walk(base)
     audit.complete = not (cancelled and cancelled.is_set())
+    # A poll still reads and hashes eligible content. Reuse relationship
+    # results only if the entire inventory and read errors are unchanged.
+    if (previous_audit is not None and audit.complete and previous_audit.complete
+            and previous_audit.root == audit.root and _inventory_signature(audit) == _inventory_signature(previous_audit)):
+        return previous_audit
     _resolve_graph(audit)
     _find_candidates(audit)
     audit.elapsed = round(time.monotonic() - started, 3)
@@ -336,6 +421,7 @@ def _resolve_graph(audit):
     by_path = {file.path: file for file in audit.files if file.status == "read"}
     symbols = {file.path: {symbol.name: symbol for symbol in file.symbols} for file in audit.files}
     aliases = {}
+    seen_edges = set()
     for file in audit.files:
         file_aliases = []
         for item in file.imports:
@@ -364,7 +450,9 @@ def _resolve_graph(audit):
                     break
             if target:
                 edge = {"from": file.path, "to": target, "line": item["line"], "module": item["module"], "kind": "import" if file.engine == "python-ast" else "lexical-import"}
-                if edge not in audit.dependencies:
+                key = tuple(edge.values())
+                if key not in seen_edges:
+                    seen_edges.add(key)
                     audit.dependencies.append(edge)
                 file_aliases.append((item, target))
         aliases[file.path] = file_aliases
@@ -395,47 +483,155 @@ def _resolve_graph(audit):
                 audit.call_edges.append({"from": file.path, "owner": owner, "to": destination, "symbol": target_name, "line": call["line"], "definition_line": symbols[destination][target_name].line, "kind": "static-call"})
 
 
-def _find_candidates(audit):
-    sources = [file for file in audit.files if file.kind == "source" and file.status == "read"]
-    groups = defaultdict(list)
+def _member(file, symbol):
+    return {"path": file.path, "symbol": symbol.name, "line": symbol.line, "end": symbol.end}
+
+
+def _candidate(audit, kind, confidence, reason, members, **evidence):
+    group = {"kind": kind, "confidence": confidence, "reason": reason, "members": members}
+    if evidence:
+        group["evidence"] = evidence
+    audit.duplicates.append(group)
+
+
+def _block_candidates(audit, sources):
+    # Compare exact four-statement seeds, extending a match through all
+    # consecutive shared statements. No all-pairs source comparison is needed.
+    windows = defaultdict(list)
     for file in sources:
-        if file.text.strip():
-            groups[file.digest].append(file)
-    exact_files = set()
-    for files in groups.values():
-        if len(files) > 1:
-            members = [{"path": file.path, "symbol": "<whole file>", "line": 1, "end": file.lines} for file in files]
-            audit.duplicates.append({"kind": "identical-file", "confidence": "high", "reason": "全文摘要一致；仍需核对是否刻意保留的入口/版本", "members": members})
-            exact_files.update(file.path for file in files)
-    functions = [(file, symbol) for file in sources for symbol in file.symbols if symbol.kind == "function" and symbol.end - symbol.line >= 4 and len(symbol.shape) >= 25 and file.path not in exact_files]
-    claimed = set()
-    for attribute, label in (("fingerprint", "same-implementation"), ("renamed", "renamed-implementation")):
-        groups = defaultdict(list)
-        for file, symbol in functions:
-            if (file.path, symbol.name) not in claimed:
-                groups[getattr(symbol, attribute)].append((file, symbol))
-        for matches in groups.values():
+        for suite in file.statement_suites:
+            signatures = tuple(item[2] for item in suite)
+            for index in range(len(suite) - 3):
+                window = signatures[index:index+4]
+                if len(set(window)) >= 3:
+                    windows[window].append((file, suite, signatures, index))
+    audit.clone_stats["statement_windows"] = sum(map(len, windows.values()))
+    covering = defaultdict(list)
+    for group_id, group in enumerate(audit.duplicates):
+        for member in group["members"]:
+            covering[member["path"]].append((member["line"], member["end"], group_id))
+
+    for locations in windows.values():
+        if len(locations) < 2:
+            continue
+        if len(locations) > 128:
+            audit.clone_stats["statement_skipped_buckets"] += 1
+            continue
+        previous = {signatures[index-1:index+3] if index else () for _, _, signatures, index in locations}
+        if len(previous) == 1 and len(windows.get(next(iter(previous)), ())) == len(locations):
+            continue
+        length = 4
+        while all(index+length < len(suite) for _, suite, _, index in locations):
+            if len({signatures[index+length] for _, _, signatures, index in locations}) != 1:
+                break
+            length += 1
+
+        members = [{"path": file.path, "symbol": "<statement block>", "line": suite[index][0], "end": suite[index+length-1][1]}
+                   for file, suite, _, index in locations]
+        # Suppress repeated pieces of a clone already covered by the same group.
+        # Keep distinct ranges in one file and groups involving new files.
+        if len({member["path"] for member in members}) == len(members):
+            covered = [{group for start, end, group in covering[member["path"]] if start <= member["line"] and end >= member["end"]} for member in members]
+            if set.intersection(*covered):
+                continue
+        _candidate(audit, "copied-block", "medium", f"连续 {length} 条 Python 语句结构相同，保留调用和字面量。核对两处上下文和调用者。", members, statements=length)
+
+
+def _similar_candidates(audit, functions):
+    # Strong signals only. Shared list/dict housekeeping cannot distinguish
+    # business functionality. File/function fingerprints cover exact copies.
+    generic_calls = {"len", "range", "sorted", "str", "int", "list", "dict", "set", "enumerate", "isinstance", "print",
+                     "local.append", "local.extend", "local.get", "local.add", "local.items", "local.values"}
+    generic_names = {"main", "run", "start", "stop", "close", "__init__", "setUp", "tearDown"}
+    max_shape = 512
+    max_bucket = 48
+    max_pairs = 6000
+    roles, operations = defaultdict(list), defaultdict(list)
+    def descriptive(name):
+        return len(name) >= 8 and name not in generic_names and not name.startswith("test_")
+
+    for file, symbol in functions:
+        if len(symbol.shape) > max_shape:
+            audit.clone_stats["similarity_oversize_functions"] += 1
+            continue
+        name = symbol.name.rsplit(".", 1)[-1]
+        if descriptive(name):
+            roles[name].append((file, symbol))
+        calls = symbol.role_calls - generic_calls
+        if len(calls) >= 2 and not name.startswith("test_"):
+            operations[(symbol.shape[0], symbol.decorators, calls)].append((file, symbol))
+    for kind, buckets in (("role-overlap", roles), ("similar-implementation", operations)):
+        threshold = .76 if kind == "role-overlap" else .84
+        for matches in buckets.values():
             if len(matches) < 2:
                 continue
-            members = [{"path": file.path, "symbol": symbol.name, "line": symbol.line, "end": symbol.end} for file, symbol in matches]
-            audit.duplicates.append({"kind": label, "confidence": "high" if label == "same-implementation" else "medium", "reason": "函数 AST 相同（忽略名称/文档）" if label == "same-implementation" else "局部参数/变量改名后 AST 相同；外部调用和常量保留，需核对行为", "members": members})
-            claimed.update((file.path, symbol.name) for file, symbol in matches)
-    # Role overlaps are candidates, never a deletion verdict. Index by a
-    # meaningful function name to avoid a quadratic comparison of all functions.
-    roles = defaultdict(list)
-    for file, symbol in functions:
-        name = symbol.name.rsplit(".", 1)[-1]
-        if name not in {"main", "run", "start", "stop", "close", "__init__", "setUp", "tearDown"} and not name.startswith("test_") and len(name) >= 8:
-            roles[name].append((file, symbol))
-    for matches in roles.values():
-        for index, (left, a) in enumerate(matches):
-            for right, b in matches[index + 1:]:
-                if (left.path, a.name) in claimed or (right.path, b.name) in claimed or left.path == right.path:
-                    continue
-                ratio = SequenceMatcher(None, a.shape, b.shape, autojunk=False).ratio()
-                overlap = set(a.calls) & set(b.calls)
-                if ratio >= .65 and len(overlap) >= 2:
-                    audit.duplicates.append({"kind": "role-overlap", "confidence": "low", "reason": f"同名职责线索 + {len(overlap)} 个共同调用；结构相似度 {ratio:.0%}。可能是有意的客户端/服务端或平台实现", "members": [{"path": file.path, "symbol": symbol.name, "line": symbol.line, "end": symbol.end} for file, symbol in ((left, a), (right, b))]})
+            if len(matches) > max_bucket or audit.clone_stats["similarity_pairs"] >= max_pairs:
+                audit.clone_stats["similarity_skipped_buckets"] += 1
+                continue
+            for index, (left, a) in enumerate(matches):
+                for right, b in matches[index+1:]:
+                    if audit.clone_stats["similarity_pairs"] >= max_pairs:
+                        audit.clone_stats["similarity_skipped_buckets"] += 1
+                        break
+                    a_name = a.name.rsplit(".", 1)[-1]
+                    b_name = b.name.rsplit(".", 1)[-1]
+                    if a.renamed == b.renamed or a.decorators != b.decorators or a.shape[0] != b.shape[0]:
+                        continue
+                    if kind == "similar-implementation" and a_name == b_name and descriptive(a_name):
+                        continue
+                    shared = (a.role_calls & b.role_calls) - generic_calls
+                    if len(shared) < 2:
+                        continue
+                    audit.clone_stats["similarity_pairs"] += 1
+                    matcher = SequenceMatcher(None, a.shape, b.shape, autojunk=False)
+                    if matcher.quick_ratio() < threshold:
+                        continue
+                    ratio = matcher.ratio()
+                    if ratio >= threshold:
+                        label = "同名函数使用了相同的操作" if a_name == b_name else "不同名称的函数使用了相同的主要操作"
+                        _candidate(audit, kind, "low", f"{label}。语法结构相似度 {ratio:.0%}，请核对输入、输出和差异。",
+                                   [_member(left, a), _member(right, b)], similarity=round(ratio, 3), shared_calls=sorted(shared)[:8])
+                if audit.clone_stats["similarity_pairs"] >= max_pairs:
+                    break
+
+
+def _find_candidates(audit):
+    sources = [file for file in audit.files if file.kind == "source" and file.status == "read"]
+    nonempty = [file for file in sources if file.text.strip()]
+    parsed = [(file, symbol) for file in nonempty for symbol in file.symbols if symbol.kind == "function" and symbol.fingerprint]
+    functions = [(file, symbol) for file, symbol in parsed if len(symbol.shape) >= 17]
+    audit.clone_stats = {"nonempty_sources": len(nonempty), "python_functions": len(parsed), "eligible_functions": len(functions),
+                         "tokenized_sources": sum(bool(file.normalized_digest) for file in nonempty), "similarity_pairs": 0,
+                         "similarity_skipped_buckets": 0, "similarity_oversize_functions": 0, "statement_skipped_buckets": 0}
+    for attribute, kind, reason in (("digest", "identical-file", "全文摘要一致。核对是否刻意保留的入口或版本。"),
+                                    ("normalized_digest", "normalized-file", "JS/TS 词元一致，保留字面量和换行位置。空白或注释可能不同。")):
+        groups = defaultdict(list)
+        for file in nonempty:
+            key = getattr(file, attribute)
+            if key:
+                groups[key].append(file)
+        for files in groups.values():
+            if len(files) < 2 or (kind == "normalized-file" and len({file.digest for file in files}) == 1):
+                continue
+            members = [{"path": file.path, "symbol": "<whole file>", "line": 1, "end": file.lines} for file in files]
+            _candidate(audit, kind, "high" if kind == "identical-file" else "medium", reason, members)
+
+    for attribute, kind, reason in (("fingerprint", "same-implementation", "函数 AST 相同，忽略函数名和文档。"),
+                                    ("renamed", "renamed-implementation", "局部参数或变量改名后 AST 相同。保留外部调用和常量，需核对行为。")):
+        groups = defaultdict(list)
+        for file, symbol in functions:
+            groups[getattr(symbol, attribute)].append((file, symbol))
+        for matches in groups.values():
+            if len(matches) < 2 or (kind == "renamed-implementation" and len({symbol.fingerprint for _, symbol in matches}) == 1):
+                continue
+            digests = {file.digest for file, _ in matches}
+            sites = {(symbol.line, symbol.end) for _, symbol in matches}
+            if len(digests) == 1 and len(sites) == 1:
+                continue  # These exact file copies already have a group.
+            _candidate(audit, kind, "high" if kind == "same-implementation" else "medium", reason, [_member(file, symbol) for file, symbol in matches])
+    _block_candidates(audit, nonempty)
+    _similar_candidates(audit, functions)
+
     incoming = {(edge["to"], edge["symbol"]) for edge in audit.call_edges}
     references = Counter(name for file in sources for name in file.references)
     for file in sources:
@@ -528,7 +724,13 @@ def file_detail_lines(audit: Audit, file: FileRecord, semantic=None, review=None
 def redundancy_lines(audit: Audit, semantic=None) -> list[str]:
     paths = {member['path'] for item in audit.duplicates for member in item['members']}
     counts = Counter(item['kind'] for item in audit.duplicates)
-    lines = ["重复 / 冗余候选", f"{len(audit.duplicates)} 组，涉及 {len(paths)} 个文件", f"全文相同 {counts['identical-file']} | 函数相同 {counts['same-implementation']} | 局部改名 {counts['renamed-implementation']} | 职责重叠 {counts['role-overlap']}", "候选不是可删除结论；测试/平台适配/不同入口可能合理", ""]
+    coverage = audit.duplicate_coverage()
+    lines = ["重复 / 冗余候选", f"{len(audit.duplicates)} 组，涉及 {len(paths)} 个文件",
+             f"全文相同 {counts['identical-file']} | 词元相同 {counts['normalized-file']} | 函数相同 {counts['same-implementation']} | 局部改名 {counts['renamed-implementation']}",
+             f"复制语句块 {counts['copied-block']} | 实现相似 {counts['similar-implementation']} | 同名职责重叠 {counts['role-overlap']}",
+             f"对比范围：{coverage['nonempty_sources']} 个非空源码文件、{coverage['eligible_functions']}/{coverage['python_functions']} 个 Python 函数、{coverage['statement_windows']} 个语句窗口",
+             f"相似性核对 {coverage['similarity_pairs']} 对，{coverage['similarity_skipped_buckets']} 组及 {coverage['similarity_oversize_functions']} 个超长函数受限，{coverage['statement_skipped_buckets']} 组语句窗口受限",
+             "不同写法的同一业务行为需要结合上下文核对。测试、平台适配和独立入口可能需要保留。", ""]
     for index, item in enumerate(audit.duplicates, 1):
         lines += [f"[{index}] {item['kind']} ({item['confidence']})", "  " + item['reason'], *[f"  {member['path']}::{member['symbol']} L{member['line']}-{member['end']}" for member in item['members']], ""]
     if semantic:
@@ -646,8 +848,9 @@ class ProjectAuditMonitor:
                             self._audit = partial
                             self.version += 1
                         published = now
-                audit = scan_project(self.root, self.max_bytes, progress, self._stop, self.excluded_paths, self.snapshot().files)
-                signature = (tuple((file.path, file.digest, file.status, file.size, file.reason) for file in audit.files), tuple(audit.errors))
+                previous = self.snapshot()
+                audit = scan_project(self.root, self.max_bytes, progress, self._stop, self.excluded_paths, previous.files, previous)
+                signature = self._signature if audit is previous else _inventory_signature(audit)
                 with self._lock:
                     if signature != self._signature:
                         self._audit, self._signature = audit, signature

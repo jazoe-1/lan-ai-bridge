@@ -129,6 +129,66 @@ class AuditTests(AuditCase):
         self.assertEqual(audit.duplicates[0]['kind'], 'identical-file')
         self.assertIn('外部 API', audit.unreferenced[0]['reason'])
 
+    def test_clone_search_includes_short_functions_and_files_already_in_an_exact_group(self):
+        short = 'def load_record(store, key):\n    record = store.read(key)\n    return record.strip()\n'
+        self.write('current.py', short)
+        self.write('backup.py', short)
+        self.write('adapter.py', short.replace('load_record', 'read_item').replace('record', 'item').replace('store', 'storage'))
+        audit = scan_project(self.root)
+        groups = {group['kind']: {member['path'] for member in group['members']} for group in audit.duplicates}
+        self.assertEqual(groups['identical-file'], {'current.py', 'backup.py'})
+        self.assertEqual(groups['renamed-implementation'], {'current.py', 'backup.py', 'adapter.py'})
+        self.assertEqual(audit.duplicate_coverage()['eligible_functions'], 3)
+
+    def test_copied_block_is_coalesced_and_keeps_real_line_ranges(self):
+        block = ('    payload = store.read(key)\n'
+                 '    data = decode(payload)\n'
+                 '    record = validate(data)\n'
+                 '    result = format_record(record)\n'
+                 '    cache.put(key, result)\n')
+        self.write('first.py', 'def update(store, key):\n' + block + '    return result\n')
+        self.write('second.py', 'def rebuild(store, key):\n    prepare(store)\n' + block + '    return 0\n')
+        audit = scan_project(self.root)
+        matches = [group for group in audit.duplicates if group['kind'] == 'copied-block']
+        self.assertEqual(len(matches), 1)
+        self.assertEqual(matches[0]['evidence']['statements'], 5)
+        self.assertEqual([(member['line'], member['end']) for member in matches[0]['members']], [(2, 6), (3, 7)])
+
+    def test_different_function_names_with_common_operations_are_candidates(self):
+        first = 'def make_customer(store, key):\n    payload = store.read(key)\n    data = decode_customer(payload)\n    return validate_customer(data)\n'
+        second = first.replace('make_customer', 'hydrate_record').replace('    return validate_customer(data)', '    result = validate_customer(data)\n    return result')
+        self.write('current.py', first)
+        self.write('adapter.py', second)
+        self.write('other.py', second.replace('validate_customer', 'validate_order'))
+        audit = scan_project(self.root)
+        matches = [group for group in audit.duplicates if group['kind'] == 'similar-implementation']
+        self.assertEqual(len(matches), 1)
+        self.assertEqual({member['path'] for member in matches[0]['members']}, {'current.py', 'adapter.py'})
+        self.assertIn('decode_customer', matches[0]['evidence']['shared_calls'])
+
+    def test_js_cosmetic_clones_preserve_newline_and_literal_differences(self):
+        text = 'export function getLabel(data) {\n    const value = data.trim();\n    return value + "hello";\n}\n'
+        self.write('first.ts', text)
+        self.write('alternate.ts', text.replace('    ', '  ').replace('data.trim()', 'data . trim() /* note */'))
+        self.write('different.ts', text.replace('return value', 'return\n    value'))
+        self.write('literal.ts', text.replace('hello', 'world'))
+        audit = scan_project(self.root)
+        groups = [group for group in audit.duplicates if group['kind'] == 'normalized-file']
+        self.assertEqual(len(groups), 1)
+        self.assertEqual({member['path'] for member in groups[0]['members']}, {'first.ts', 'alternate.ts'})
+        self.assertEqual(audit.duplicate_coverage()['tokenized_sources'], 4)
+
+    def test_rescan_reuses_comparison_only_with_unchanged_source_content(self):
+        self.write('first.py', BODY)
+        self.write('second.py', BODY)
+        initial = scan_project(self.root)
+        same = scan_project(self.root, previous_files=initial.files, previous_audit=initial)
+        self.assertIs(same, initial)
+        self.write('second.py', BODY.replace('is_file', 'is_link'))
+        changed = scan_project(self.root, previous_files=initial.files, previous_audit=initial)
+        self.assertIsNot(changed, initial)
+        self.assertFalse(any(group['kind'] == 'identical-file' for group in changed.duplicates))
+
     def test_lexical_language_explicitly_reports_lower_resolution(self):
         self.write('src/main.ts', 'import { helper } from "./helper";\nexport function startApp() { helper(); }\n')
         self.write('src/helper.ts', 'export const helper = () => 42;\n')

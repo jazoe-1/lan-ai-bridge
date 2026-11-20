@@ -19,6 +19,12 @@
       "data": "labelled synthetic project and messages; no real AI calls"
     },
     {
+      "file": "web-folder-map.png",
+      "page": "folder-mindmap",
+      "kind": "actual directory mind map",
+      "data": "labelled synthetic project"
+    },
+    {
       "file": "web-file-map.png",
       "page": "file-mindmap",
       "kind": "actual interactive SVG mind map in live app",
