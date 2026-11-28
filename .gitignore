@@ -12,4 +12,5 @@ __pycache__/
 *.p12
 *.pfx
 .DS_Store
+._*
 Thumbs.db

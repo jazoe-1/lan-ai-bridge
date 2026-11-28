@@ -1,11 +1,12 @@
 # LAN AI Bridge 工具集
 
-两个独立的 Python 工具，面向 Windows 和 macOS。建议 Python 3.12+，日常运行只使用标准库。
+三个独立的 Python 工具，面向 Windows 和 macOS。建议 Python 3.12+，日常运行只使用标准库。
 
 | 工具 | 功能 | 入口 |
 | --- | --- | --- |
 | [LAN File Bridge](plugins/lan-file-bridge/README.md) | 局域网授权目录浏览、分页、搜索、阅读、完整下载、MCP 接入 | server.py / mcp_remote.py / client.py |
 | [Agent Explain](plugins/agent-explain-tui/README.md) | 本地实时网页：可读会话、目录架构、逐文件职责、重复候选、独立追问；保留终端兼容入口 | agent-explain / web_app.py |
+| [Resume Interview Prep](plugins/resume-interview-prep/README.md) | 随简历动态变化的面试知识补全插件：宣称 Diff、源码行号溯源、掌握度追踪、3 轮深挖拷打 | resume-prep / cli.py |
 
 ## 已有会话直接接入
 
