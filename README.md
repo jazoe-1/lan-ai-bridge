@@ -1,12 +1,31 @@
 # LAN AI Bridge 工具集
 
-三个独立的 Python 工具，面向 Windows 和 macOS。建议 Python 3.12+，日常运行只使用标准库。
+三个独立的 Python 工具，面向 Windows 和 macOS。建议 Python 3.12+，日常运行只使用标准库（零第三方运行依赖）。
+
+> 📌 在线作品集与更多项目演示：**[jazoe-1.github.io](https://jazoe-1.github.io)**
 
 | 工具 | 功能 | 入口 |
 | --- | --- | --- |
 | [LAN File Bridge](plugins/lan-file-bridge/README.md) | 局域网授权目录浏览、分页、搜索、阅读、完整下载、MCP 接入 | server.py / mcp_remote.py / client.py |
 | [Agent Explain](plugins/agent-explain-tui/README.md) | 本地实时网页：可读会话、目录架构、逐文件职责、重复候选、独立追问；保留终端兼容入口 | agent-explain / web_app.py |
 | [Resume Interview Prep](plugins/resume-interview-prep/README.md) | 随简历动态变化的面试知识补全插件：宣称 Diff、源码行号溯源、掌握度追踪、3 轮深挖拷打 | resume-prep / cli.py |
+
+## 界面实拍（Agent Explain 本地实时网页）
+
+> 以下 `web-*.png` 均为实时本地 HTTP 网页的真实浏览器运行截图（使用标注的合成示例数据，详见 [截图来源说明](plugins/agent-explain-tui/screenshots/README.md)）。
+
+<table>
+  <tr>
+    <td align="center" width="50%">
+      <img src="plugins/agent-explain-tui/screenshots/web-overview.png" alt="工作概览与实时改动" />
+      <br /><sub>工作概览：实时会话、文件改动与验证状态</sub>
+    </td>
+    <td align="center" width="50%">
+      <img src="plugins/agent-explain-tui/screenshots/web-architecture.png" alt="项目架构与模块协作" />
+      <br /><sub>项目架构：运行主线与模块间真实代码引用</sub>
+    </td>
+  </tr>
+</table>
 
 ## 已有会话直接接入
 
